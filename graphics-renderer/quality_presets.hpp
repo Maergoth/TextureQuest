@@ -82,7 +82,8 @@ template<class Visitor> void VisitFreshDefaults(Visitor visit) {
     visit("PointShadowSoftness", 1.6f);
     visit("OwnLampShaders", false);
     visit("EmissiveLightStrength", 1.0f);
-    visit("ParticleLightRadius", 1.0f);
+    visit("ParticleLightRadiusV2", 1.0f);
+    visit("ParticleLightRadiusUnits", 2);
     visit("PaintedEmissionLight", 0.25f);
     visit("PaintedEmissionKept", 1.0f);
     visit("OcclusionRadius", 0.35f);

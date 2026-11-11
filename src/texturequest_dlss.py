@@ -138,15 +138,26 @@ V4_GRAPHICS_DEFAULT_PROFILES = {
     name: ('texturequest-' + name + '-settings-v4', dict(GRAPHICS_CORE_DEFAULTS))
     for name in _GRAPHICS_PROFILE_NAMES
 }
+# v5 changed strength to V3 units but retained the original radius scale.
+# Freeze that authority independently from the current fresh-default contract.
+V5_GRAPHICS_WORLD_DEFAULTS = dict(V4_GRAPHICS_WORLD_DEFAULTS)
+V5_GRAPHICS_WORLD_DEFAULTS.pop(('EQ2Graphics', 'ParticleLightStrengthV2'))
+V5_GRAPHICS_WORLD_DEFAULTS.update({('EQ2Graphics', 'ParticleLightStrengthV3'): '1.0',
+                                  ('EQ2Graphics', 'ParticleLightStrengthUnits'): '3'})
+V5_GRAPHICS_DEFAULT_PROFILES = {
+    name: ('texturequest-' + name + '-settings-v5', dict(GRAPHICS_CORE_DEFAULTS))
+    for name in _GRAPHICS_PROFILE_NAMES
+}
 from texturequest_quality import values as _quality_values, fresh_values as _quality_fresh_values, SUN_ENABLE
 GRAPHICS_WORLD_DEFAULTS = _quality_fresh_values()
 GRAPHICS_WORLD_DEFAULTS.update({key: value for key, value in _quality_values('Low').items() if key != SUN_ENABLE})
 GRAPHICS_DEFAULT_PROFILES = {
-    name: ('texturequest-' + name + '-settings-v5', dict(GRAPHICS_CORE_DEFAULTS))
+    name: ('texturequest-' + name + '-settings-v6', dict(GRAPHICS_CORE_DEFAULTS))
     for name in _GRAPHICS_PROFILE_NAMES
 }
 for _profiles, _world in ((V3_GRAPHICS_DEFAULT_PROFILES, V3_GRAPHICS_WORLD_DEFAULTS),
                           (V4_GRAPHICS_DEFAULT_PROFILES, V4_GRAPHICS_WORLD_DEFAULTS),
+                          (V5_GRAPHICS_DEFAULT_PROFILES, V5_GRAPHICS_WORLD_DEFAULTS),
                           (GRAPHICS_DEFAULT_PROFILES, GRAPHICS_WORLD_DEFAULTS)):
     for _profile in _profiles:
         _schema, _values = _profiles[_profile]
@@ -154,7 +165,8 @@ for _profiles, _world in ((V3_GRAPHICS_DEFAULT_PROFILES, V3_GRAPHICS_WORLD_DEFAU
         if '-aio' in _profile: _values.update(GRAPHICS_AIO_DEFAULTS)
 GRAPHICS_DEFAULT_SCHEMAS = {schema: values
     for profiles in (LEGACY_GRAPHICS_DEFAULT_PROFILES, V2_GRAPHICS_DEFAULT_PROFILES,
-                     V3_GRAPHICS_DEFAULT_PROFILES, V4_GRAPHICS_DEFAULT_PROFILES, GRAPHICS_DEFAULT_PROFILES)
+                     V3_GRAPHICS_DEFAULT_PROFILES, V4_GRAPHICS_DEFAULT_PROFILES,
+                     V5_GRAPHICS_DEFAULT_PROFILES, GRAPHICS_DEFAULT_PROFILES)
     for schema, values in profiles.values()}
 
 
@@ -204,6 +216,7 @@ def _preserved_graphics_defaults(lines, values):
                'EmissiveLights': 'GlowLights', 'EmissiveLightStrength': 'GlowLightStrength',
                'PaintedEmissionKept': 'PaintedGlowKept',
                'ParticleLightStrengthV2': 'ParticleLightStrength',
+               'ParticleLightRadiusV2': 'ParticleLightRadius',
                'SunSoftness': 'SunShadowSize',
                'TextureQuestSunSoftnessPreferenceRealSun': 'TextureQuestSunSoftnessPreference'}
     names = {('EQ2Graphics', key): None for key in
@@ -227,6 +240,10 @@ def _preserved_graphics_defaults(lines, values):
         omitted.add(('EQ2Graphics', 'ParticleLightStrengthV3'))
         if not present('ParticleLightStrengthV3'):
             omitted.add(('EQ2Graphics', 'ParticleLightStrengthUnits'))
+    # Native radius migration preserves old reach while rebasing old 5x to 1x.
+    # Never seed a current value/marker over an existing legacy-only save.
+    if present('ParticleLightRadius') and not present('ParticleLightRadiusV2'):
+        omitted.add(('EQ2Graphics', 'ParticleLightRadiusUnits'))
     # The native sun helper derives the remembered amount from active or legacy
     # values. A default preference must not preempt that conversion on update.
     if any(present(key) for key in ('SunSoftness', 'SunShadowSize',

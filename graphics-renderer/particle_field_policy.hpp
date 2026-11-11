@@ -2,6 +2,7 @@
 #include <DirectXMath.h>
 #include "emission_policy.hpp"
 #include "particle_strength_settings.hpp"
+#include "particle_radius_settings.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -21,18 +22,19 @@ constexpr float CellWidth=2;
 // New 1x particle gain is V2 0.5x (original 2.5x). Saved preferences migrate separately;
 // the maximum physical gain and all object-emission units remain unchanged.
 constexpr float StrengthReference=particle_strength_settings::Reference;
-constexpr float MaximumStrength=particle_strength_settings::Maximum,MaximumRadiusScale=16.0f,MaximumWorldRadius=128.0f;
+constexpr float MaximumStrength=particle_strength_settings::Maximum,MaximumRadiusScale=particle_radius_settings::Maximum,MaximumWorldRadius=128.0f;
+constexpr float MinimumRadiusScale=particle_radius_settings::Minimum;
 // A particle's shadow source core is independent of its illumination reach.
 // It describes only measured spread between positive-energy sample centroids.
 constexpr float MaximumSourceCoreRadius=.35f;
 inline float CleanSourceCoreRadius(float value)
 {return std::isfinite(value)?std::clamp(value,0.0f,MaximumSourceCoreRadius):0.0f;}
 inline float CleanStrength(float value){return particle_strength_settings::Clean(value);}
-inline float CleanRadius(float value){return std::isfinite(value)?std::clamp(value,.25f,MaximumRadiusScale):1.0f;}
+inline float CleanRadius(float value){return particle_radius_settings::Clean(value);}
 inline float LightRadius(float scale,float shadowRange)
 {
     const float limit=std::isfinite(shadowRange)?std::max(2.0f,std::min(MaximumWorldRadius,shadowRange)):24.0f;
-    return std::clamp(CellWidth*4*CleanRadius(scale),2.0f,limit);
+    return std::clamp(CellWidth*4*particle_radius_settings::ToLegacy(scale),2.0f,limit);
 }
 constexpr double CaptureSeconds=.5,HoldSeconds=.20,ExpireSeconds=.70;
 struct Key { int x=0,y=0,z=0; auto operator<=>(const Key&)const=default; };

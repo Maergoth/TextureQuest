@@ -4,6 +4,13 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.24 — Particle light radius baseline
+
+- Make particle light radius 1× equal the previous 5× reach. Fresh profiles start at this wider 1× baseline.
+- Convert existing saved radii without changing their reach: old 5× becomes 1×, old 1× becomes 0.2×. The displayed range is 0.05×–3.2×, retaining the same physical minimum, maximum and world-distance cap.
+- Keep radius independent of Low/Medium/High/Max presets. Preserve saved strength, source movement, shadow behavior and historical installer settings leases.
+- Retain the 1.13.23 idle-overhead fixes and texture data 1.3.0. Existing texture preparation is reused; no texture-content or native EQ2 INI changes.
+
 ## 1.13.23 — Lower idle hook overhead
 
 - Stop repeated owned-effect searches and depth queries after disabled or absent effects have been reconciled. Reloads, setting changes and technique events invalidate that result; active effects continue to use current handles and depth readiness.

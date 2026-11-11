@@ -12,13 +12,13 @@
     }
   },
   "permission": "Redistribution permission confirmed by the TextureQuest maintainer on 2026-11-02 in this project chat; upstream author was present in voice. This records that permission, not an invented open-source license. Dependency licenses remain separate.",
-  "revision": "TextureQuest 1.13.23 idle hook overhead",
+  "revision": "TextureQuest 1.13.24 particle radius baseline",
   "integration_base_commit": "0a08af610cfd15c3cab3b365a182b88a671ff2b6",
   "files": [
     {
       "name": "addon.cpp",
-      "bytes": 26259,
-      "sha256": "57521e0e03f41b9403c5fddf35ce80f54a99ae347eef33248cf5ae4d86ee3a6e"
+      "bytes": 26612,
+      "sha256": "da679eeccbf0c42e639469de2a3babd1023ec1ca68b3b767ce07afd99426771d"
     },
     {
       "name": "capture.hpp",
@@ -157,13 +157,18 @@
     },
     {
       "name": "particle_field_policy.hpp",
-      "bytes": 11299,
-      "sha256": "9bfb549b3dc43e3d3cdfa9336ff72ddbabffd7137e06df72cc38c606945195a7"
+      "bytes": 11433,
+      "sha256": "93b3fb0479aff724db74de551886d767e662701f4e3d024e352b9dec591643ab"
     },
     {
       "name": "particle_moving_shadows.hpp",
       "bytes": 12194,
       "sha256": "cf9fcb33e96eb85faae45e5a97ae9a31c64f19945c0e4c981a91492e218e1e3c"
+    },
+    {
+      "name": "particle_radius_settings.hpp",
+      "bytes": 2181,
+      "sha256": "c284a78a4ae0395d08bccf107edd7a07653b1f64d829b11c646f51fc2167acde"
     },
     {
       "name": "particle_retention_policy.hpp",
@@ -207,8 +212,8 @@
     },
     {
       "name": "quality_presets.hpp",
-      "bytes": 3846,
-      "sha256": "a9828a488f9faa2fe180532ac0f28d0aaf8750d830f2e4ad0139dd6818de540e"
+      "bytes": 3890,
+      "sha256": "7e06b1e3524416adba808c274105c8bb65b6d0e0569ada24ffde207a581c4763"
     },
     {
       "name": "shadow_face_culling.hpp",
@@ -222,8 +227,8 @@
     },
     {
       "name": "shadows.hpp",
-      "bytes": 191338,
-      "sha256": "bdf120d39e259c6913cd66a54066528baf569fd0c36ffcc14f3a8bd166696685"
+      "bytes": 191750,
+      "sha256": "edaa026850398445c891222686fe28e4ed4becd794652ba61de9a782d1041e14"
     },
     {
       "name": "sun_direction_policy.hpp",
@@ -267,8 +272,8 @@
     }
   ],
   "native_release_asset": {
-    "bytes": 1287168,
-    "sha256": "565b0010508eb02673e1930bcc595c95097755cff43ae872fb03895d13df37ef"
+    "bytes": 1289216,
+    "sha256": "52cc226d11d01807adc534f65873e12da0cabce05e6832f1789fb0e7d6f44f5d"
   },
   "compile_targets": [
     "addon.cpp"
@@ -982,6 +987,21 @@
   },
   "release_1_13_23": {
     "scope": "Skip proven idle work; rendering quality and budgets unchanged",
+    "strict_native_build": {
+      "warnings": 0,
+      "actual_showIncludes": true,
+      "immutable_inputs": true
+    },
+    "game_validated": false,
+    "hardware_benchmark": false
+  },
+  "release_1_13_24": {
+    "radius_reference_original_units": 5.0,
+    "default": 1.0,
+    "displayed_minimum": 0.05,
+    "displayed_maximum": 3.2,
+    "saved_reach_preserved": true,
+    "preset_independent": true,
     "strict_native_build": {
       "warnings": 0,
       "actual_showIncludes": true,
