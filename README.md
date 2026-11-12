@@ -10,6 +10,14 @@ TextureQuest is a community texture pack for **EverQuest II Origins**. Its aim i
 
 AI-assisted upscaling adds finer surface detail while keeping the familiar look of Norrath. The pack includes **24,694 textures**, mostly at **1K or 2K**, with selected large creatures and heavily stretched surfaces at **4K**. It covers equipment, characters, creatures and environments. The texture pack keeps the game's models and animations; optional Graphical Effects below change lighting. Some fine detail is newly generated, and results vary by texture.
 
+## 1.13.25 local lighting update
+
+Low now turns off particle lights and character shadows. Medium keeps character
+shadows but turns particle lights off. High enables the same lighting features as
+Max with half its light budgets. Selecting a tier applies these switches in both
+the installer and ReShade; updates preserve your existing choices until you select
+a preset again. Particle radius now reaches twice as far at the same slider value.
+
 ## 1.13.23 idle-overhead update
 
 Hidden FPS no longer forces an otherwise unnecessary GUI frame. Disabled or
@@ -43,16 +51,17 @@ individual controls are in **Advanced**, with captures, statistics and logging i
 
 | Preset | Hardware starting point | Shared shadow maps | Emissive / particle lights | Particle character shadows |
 | --- | --- | ---: | ---: | ---: |
-| Low | RTX 2060 | 64 | 32 / 16 | 8 |
-| Medium | RTX 3070 | 128 | 96 / 32 | 24 |
+| Low | RTX 2060 | 64 | Off / Off | Off |
+| Medium | RTX 3070 | 128 | 128 / Off | Off |
 | High | RTX 4080 | 256 | 256 / 64 | 64 |
 | Max | RTX 5090 | 512 | 512 / 128 | 128 |
 
 These are engineering starting points, not hardware benchmark or FPS guarantees.
 Resolution, crowds, the CPU and multiple clients all affect the available budget.
 Low is the fresh-install default. Every preset enables **16x anisotropic filtering**,
-AO, point-light shadows, character shadows and particle emission. Medium and above
-add object emission; High and Max add surface-light smoothing and sun processing.
+AO and point-light shadows. Low disables character shadows and all emissive lights;
+Medium enables character shadows and object emission but disables particle lights.
+High and Max enable particle emission, surface-light smoothing and sun processing.
 Max uses full supported capacities while preserving your chosen brightness,
 radius and shadow softness. Rebuilt lamp lighting, corrective sun direction and
 smooth text start off on fresh profiles; presets leave existing choices alone.

@@ -12,7 +12,7 @@
     }
   },
   "permission": "Redistribution permission confirmed by the TextureQuest maintainer on 2026-11-02 in this project chat; upstream author was present in voice. This records that permission, not an invented open-source license. Dependency licenses remain separate.",
-  "revision": "TextureQuest 1.13.24 particle radius baseline",
+  "revision": "TextureQuest 1.13.25 preset feature tiers and doubled particle reach",
   "integration_base_commit": "0a08af610cfd15c3cab3b365a182b88a671ff2b6",
   "files": [
     {
@@ -157,8 +157,8 @@
     },
     {
       "name": "particle_field_policy.hpp",
-      "bytes": 11433,
-      "sha256": "93b3fb0479aff724db74de551886d767e662701f4e3d024e352b9dec591643ab"
+      "bytes": 11797,
+      "sha256": "eb73ef7f8d9010b802955406af016ba3303c6c567d908cf0efd57f29ec687f5f"
     },
     {
       "name": "particle_moving_shadows.hpp",
@@ -212,8 +212,8 @@
     },
     {
       "name": "quality_presets.hpp",
-      "bytes": 3890,
-      "sha256": "7e06b1e3524416adba808c274105c8bb65b6d0e0569ada24ffde207a581c4763"
+      "bytes": 3896,
+      "sha256": "2bee5fa0e048edcb0ba263baf9d8e802514fcf0ef6464e0d144d66576d08877d"
     },
     {
       "name": "shadow_face_culling.hpp",
@@ -273,7 +273,7 @@
   ],
   "native_release_asset": {
     "bytes": 1289216,
-    "sha256": "52cc226d11d01807adc534f65873e12da0cabce05e6832f1789fb0e7d6f44f5d"
+    "sha256": "34bd8592dc3833a554533dcaec3a8890e92a0cf2a8693915c0dcfd1a01a7a3fd"
   },
   "compile_targets": [
     "addon.cpp"
@@ -1001,6 +1001,23 @@
     "displayed_minimum": 0.05,
     "displayed_maximum": 3.2,
     "saved_reach_preserved": true,
+    "preset_independent": true,
+    "strict_native_build": {
+      "warnings": 0,
+      "actual_showIncludes": true,
+      "immutable_inputs": true
+    },
+    "game_validated": false,
+    "hardware_benchmark": false
+  },
+  "release_1_13_25": {
+    "radius_reference_original_units": 5.0,
+    "default": 1.0,
+    "displayed_minimum": 0.05,
+    "displayed_maximum": 3.2,
+    "saved_slider_values_preserved": true,
+    "physical_reach_multiplier": 2.0,
+    "world_radius_maximum": 256.0,
     "preset_independent": true,
     "strict_native_build": {
       "warnings": 0,

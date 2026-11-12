@@ -25,8 +25,8 @@ survive preset selection. Changing those does not change the preset label.
 
 | Preset | Hardware starting point | Shared shadow maps | Emissive lights | Particle lights | Particle character shadows |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Low | RTX 2060 | 64 | 32 | 16 | 8 |
-| Medium | RTX 3070 | 128 | 96 | 32 | 24 |
+| Low | RTX 2060 | 64 | Off | Off | Off |
+| Medium | RTX 3070 | 128 | 128 | Off | Off |
 | High | RTX 4080 | 256 | 256 | 64 | 64 |
 | Max | RTX 5090 | 512 | 512 | 128 | 128 |
 
@@ -34,8 +34,9 @@ survive preset selection. Changing those does not change the preset label.
 | --- | --- | --- | --- | --- |
 | Anisotropic filtering | 16x | 16x | 16x | 16x |
 | Ambient occlusion | On | On | On | On |
-| Point-light / character shadows | On | On | On | On |
-| Particle emission | On | On | On | On |
+| Point-light shadows | On | On | On | On |
+| Character shadows | Off | On | On | On |
+| Particle emission | Off | Off | On | On |
 | Object emission | Off | On | On | On |
 | Surface-light smoothing | Off | Off | On | On |
 | Sun lighting / shadow softening | Off | Off | On | On |
@@ -44,11 +45,19 @@ survive preset selection. Changing those does not change the preset label.
 
 These tiers are engineering starting points, not benchmarked FPS guarantees. Pixel
 resolution, crowds, the CPU, multiple clients and other ReShade effects change the
-cost. Low limits moving-shadow work and avoids whole-object emission sampling.
-Medium adds object lighting with a moderate moving-shadow pool. High increases
-coverage and enables the optional surface reconstruction filter and sun effects.
+cost. Low disables both character shadows and emissive lighting. Medium enables
+character shadows and object lighting, but particle lights remain off. This stops
+particle capture, reduction, readback, particle maps and particle/character maps;
+lower light counts alone do not stop the upstream sampling work. High enables
+the same preset-controlled features as Max with exactly half its four budgets.
 Max opens the full supported budgets; it does not inflate artistic intensity or
 radius. Higher limits can be expensive in dense scenes even on the named GPU.
+All four budgets halve at each lower tier: shared maps 512/256/128/64, emissive
+lights 512/256/128/64, particle lights 128/64/32/16, and particle character shadows
+128/64/32/16. Limits for disabled features are dormant, not active lights or maps.
+Particle emission is removed before character shadows because it removes the
+entire particle workload and its interaction with characters. Available captures
+do not isolate those features well enough to establish a universal cost ranking.
 
 All tiers preserve the current light brightness/radius and shadow-strength/softness
 tuning. They also preserve AO amounts, surface saturation, ambient contribution,
@@ -56,10 +65,16 @@ painted-emission balance and compatibility overrides. Fresh profiles receive
 separate appearance defaults; presets never reapply those defaults. Sun softening
 has a preset-owned enable state while its remembered magnitude stays independent.
 
-Particle strength uses a fivefold baseline: new 1× equals former 5×. Existing
-explicit saved values migrate once by dividing by five, retaining actual light
-output; zero remains zero. Fresh profiles use 1×. The maximum 25.6× corresponds to
-the previous physical maximum of 128×. Object light strength is unchanged.
+Particle strength 1× equals 0.5× in 1.13.21 (2.5× in the original units). Saved
+brightness migrates without changing its output; zero remains zero. The current
+strength maximum is 51.2×. Object light strength is unchanged.
+
+Since 1.13.25, particle radius has twice the physical reach of 1.13.24 at the same
+slider value. Radius 1× reaches 80 world units instead of 40, with a maximum of
+256 instead of 128. Existing values and the displayed 0.05×–3.2× range remain
+unchanged. This expands illumination and shadow-caster coverage, not the small
+near-source exclusion radius; it may add work in crowded scenes. Presets preserve
+the chosen radius, and Medium/Low skip particle lighting entirely.
 
 The shared shadow-map pool includes native and inferred lights; native lamps take
 priority. An emissive light is eligible only while a suitable shared slot exists.

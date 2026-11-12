@@ -265,6 +265,11 @@
       "name": "licenses/TextureQuest-11324-LOCAL.txt",
       "bytes": 376,
       "sha256": "f29e4ed763024792f409866c5999a2fb28163a0ccf1923c5135c352f23c97c26"
+    },
+    {
+      "name": "licenses/TextureQuest-11325-LOCAL.txt",
+      "bytes": 519,
+      "sha256": "c9cd37b198158d414cd3ff1ec35d313269f7d9c3f20b8d74c139b7cc73845198"
     }
   ],
   "dlss": {
@@ -326,7 +331,7 @@
       {
         "name": "renderer/EQ2Graphics.addon64",
         "bytes": 1289216,
-        "sha256": "52cc226d11d01807adc534f65873e12da0cabce05e6832f1789fb0e7d6f44f5d"
+        "sha256": "34bd8592dc3833a554533dcaec3a8890e92a0cf2a8693915c0dcfd1a01a7a3fd"
       }
     ]
   }

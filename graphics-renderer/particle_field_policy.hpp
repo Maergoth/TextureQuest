@@ -22,7 +22,11 @@ constexpr float CellWidth=2;
 // New 1x particle gain is V2 0.5x (original 2.5x). Saved preferences migrate separately;
 // the maximum physical gain and all object-emission units remain unchanged.
 constexpr float StrengthReference=particle_strength_settings::Reference;
-constexpr float MaximumStrength=particle_strength_settings::Maximum,MaximumRadiusScale=particle_radius_settings::Maximum,MaximumWorldRadius=128.0f;
+constexpr float MaximumStrength=particle_strength_settings::Maximum,MaximumRadiusScale=particle_radius_settings::Maximum;
+// Double physical reach without changing saved V2 slider units or their legacy
+// conversion. This gain is separate from ToLegacy, which only converts units.
+constexpr float RadiusReachMultiplier=2.0f;
+constexpr float MinimumWorldRadius=2.0f*RadiusReachMultiplier,MaximumWorldRadius=128.0f*RadiusReachMultiplier;
 constexpr float MinimumRadiusScale=particle_radius_settings::Minimum;
 // A particle's shadow source core is independent of its illumination reach.
 // It describes only measured spread between positive-energy sample centroids.
@@ -33,8 +37,8 @@ inline float CleanStrength(float value){return particle_strength_settings::Clean
 inline float CleanRadius(float value){return particle_radius_settings::Clean(value);}
 inline float LightRadius(float scale,float shadowRange)
 {
-    const float limit=std::isfinite(shadowRange)?std::max(2.0f,std::min(MaximumWorldRadius,shadowRange)):24.0f;
-    return std::clamp(CellWidth*4*particle_radius_settings::ToLegacy(scale),2.0f,limit);
+    const float limit=std::isfinite(shadowRange)?std::max(MinimumWorldRadius,std::min(MaximumWorldRadius,shadowRange)):24.0f*RadiusReachMultiplier;
+    return std::clamp(CellWidth*4*particle_radius_settings::ToLegacy(scale)*RadiusReachMultiplier,MinimumWorldRadius,limit);
 }
 constexpr double CaptureSeconds=.5,HoldSeconds=.20,ExpireSeconds=.70;
 struct Key { int x=0,y=0,z=0; auto operator<=>(const Key&)const=default; };

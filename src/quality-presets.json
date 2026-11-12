@@ -1,29 +1,29 @@
 {
   "schema": "texturequest-quality-presets-v1",
-  "version": 3,
+  "version": 4,
   "default": "Low",
   "hardware_guidance": "Starting points for these GPU classes, not benchmarked FPS guarantees. Resolution, crowd size and other clients affect cost.",
   "presets": [
     {
       "name": "Low",
       "target": "RTX 2060",
-      "description": "Lower light budgets; particle lighting, point shadows, ambient occlusion and 16x filtering.",
+      "description": "Static point-light shadows, ambient occlusion and 16x filtering; particle lights and character shadows off.",
       "settings": {
         "EQ2Graphics": {
           "AnisotropicFiltering": true,
           "Anisotropy": 16,
           "PointLightShadows": true,
-          "CharacterShadows": true,
-          "EmissiveLights": true,
-          "EmissiveParticles": true,
+          "CharacterShadows": false,
+          "EmissiveLights": false,
+          "EmissiveParticles": false,
           "EmissiveObjects": false,
           "SmoothEmissiveLighting": false,
           "AmbientOcclusion": true,
           "SunLighting": false,
           "ShadowedLights": 64,
-          "EmissiveLightLimit": 32,
+          "EmissiveLightLimit": 64,
           "ParticleLightLimit": 16,
-          "ParticleShadowLimit": 8,
+          "ParticleShadowLimit": 16,
           "SunShadowSoftening": false
         }
       }
@@ -31,7 +31,7 @@
     {
       "name": "Medium",
       "target": "RTX 3070",
-      "description": "Adds object emission and more particle shadows, with sun processing off.",
+      "description": "Character shadows and object emission; particle lights off, with one-quarter Max light budgets.",
       "settings": {
         "EQ2Graphics": {
           "AnisotropicFiltering": true,
@@ -39,15 +39,15 @@
           "PointLightShadows": true,
           "CharacterShadows": true,
           "EmissiveLights": true,
-          "EmissiveParticles": true,
+          "EmissiveParticles": false,
           "EmissiveObjects": true,
           "SmoothEmissiveLighting": false,
           "AmbientOcclusion": true,
           "SunLighting": false,
           "ShadowedLights": 128,
-          "EmissiveLightLimit": 96,
+          "EmissiveLightLimit": 128,
           "ParticleLightLimit": 32,
-          "ParticleShadowLimit": 24,
+          "ParticleShadowLimit": 32,
           "SunShadowSoftening": false
         }
       }
@@ -55,7 +55,7 @@
     {
       "name": "High",
       "target": "RTX 4080",
-      "description": "Larger light budgets with smooth surface lighting and softened sun shadows.",
+      "description": "All lighting features enabled with half Max light and particle-shadow budgets.",
       "settings": {
         "EQ2Graphics": {
           "AnisotropicFiltering": true,
@@ -79,7 +79,7 @@
     {
       "name": "Max",
       "target": "RTX 5090",
-      "description": "Highest supported light and particle-shadow budgets, with surface smoothing and sun softening.",
+      "description": "All lighting features enabled with the highest supported light and particle-shadow budgets.",
       "settings": {
         "EQ2Graphics": {
           "AnisotropicFiltering": true,

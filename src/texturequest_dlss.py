@@ -148,16 +148,27 @@ V5_GRAPHICS_DEFAULT_PROFILES = {
     name: ('texturequest-' + name + '-settings-v5', dict(GRAPHICS_CORE_DEFAULTS))
     for name in _GRAPHICS_PROFILE_NAMES
 }
+# v6 normalized the radius display while retaining the old Low feature set.
+# Keep its original seed/restore authority when current performance tiers change.
+V6_GRAPHICS_WORLD_DEFAULTS = dict(V5_GRAPHICS_WORLD_DEFAULTS)
+V6_GRAPHICS_WORLD_DEFAULTS.pop(('EQ2Graphics', 'ParticleLightRadius'))
+V6_GRAPHICS_WORLD_DEFAULTS.update({('EQ2Graphics', 'ParticleLightRadiusV2'): '1.0',
+                                  ('EQ2Graphics', 'ParticleLightRadiusUnits'): '2'})
+V6_GRAPHICS_DEFAULT_PROFILES = {
+    name: ('texturequest-' + name + '-settings-v6', dict(GRAPHICS_CORE_DEFAULTS))
+    for name in _GRAPHICS_PROFILE_NAMES
+}
 from texturequest_quality import values as _quality_values, fresh_values as _quality_fresh_values, SUN_ENABLE
 GRAPHICS_WORLD_DEFAULTS = _quality_fresh_values()
 GRAPHICS_WORLD_DEFAULTS.update({key: value for key, value in _quality_values('Low').items() if key != SUN_ENABLE})
 GRAPHICS_DEFAULT_PROFILES = {
-    name: ('texturequest-' + name + '-settings-v6', dict(GRAPHICS_CORE_DEFAULTS))
+    name: ('texturequest-' + name + '-settings-v7', dict(GRAPHICS_CORE_DEFAULTS))
     for name in _GRAPHICS_PROFILE_NAMES
 }
 for _profiles, _world in ((V3_GRAPHICS_DEFAULT_PROFILES, V3_GRAPHICS_WORLD_DEFAULTS),
                           (V4_GRAPHICS_DEFAULT_PROFILES, V4_GRAPHICS_WORLD_DEFAULTS),
                           (V5_GRAPHICS_DEFAULT_PROFILES, V5_GRAPHICS_WORLD_DEFAULTS),
+                          (V6_GRAPHICS_DEFAULT_PROFILES, V6_GRAPHICS_WORLD_DEFAULTS),
                           (GRAPHICS_DEFAULT_PROFILES, GRAPHICS_WORLD_DEFAULTS)):
     for _profile in _profiles:
         _schema, _values = _profiles[_profile]
@@ -166,7 +177,7 @@ for _profiles, _world in ((V3_GRAPHICS_DEFAULT_PROFILES, V3_GRAPHICS_WORLD_DEFAU
 GRAPHICS_DEFAULT_SCHEMAS = {schema: values
     for profiles in (LEGACY_GRAPHICS_DEFAULT_PROFILES, V2_GRAPHICS_DEFAULT_PROFILES,
                      V3_GRAPHICS_DEFAULT_PROFILES, V4_GRAPHICS_DEFAULT_PROFILES,
-                     V5_GRAPHICS_DEFAULT_PROFILES, GRAPHICS_DEFAULT_PROFILES)
+                     V5_GRAPHICS_DEFAULT_PROFILES, V6_GRAPHICS_DEFAULT_PROFILES, GRAPHICS_DEFAULT_PROFILES)
     for schema, values in profiles.values()}
 
 

@@ -34,6 +34,32 @@ class QualitySettings(unittest.TestCase):
                 self.assertEqual(quality.detect(changed), quality.CUSTOM)
         self.assertEqual(quality.detect(b''), 'Low')
 
+    def test_feature_tiers_disable_expensive_paths_and_halve_budgets(self):
+        tiers = [quality.values(name) for name in quality.NAMES]
+        def key(name): return ('EQ2Graphics', name)
+        self.assertEqual([row[key('CharacterShadows')] for row in tiers], ['0', '1', '1', '1'])
+        self.assertEqual([row[key('EmissiveParticles')] for row in tiers], ['0', '0', '1', '1'])
+        self.assertEqual([row[key('EmissiveLights')] for row in tiers], ['0', '1', '1', '1'])
+        self.assertEqual([row[key('EmissiveObjects')] for row in tiers], ['0', '1', '1', '1'])
+        for name in ('ShadowedLights', 'EmissiveLightLimit', 'ParticleLightLimit', 'ParticleShadowLimit'):
+            counts = [int(row[key(name)]) for row in tiers]
+            self.assertTrue(all(a * 2 == b for a, b in zip(counts, counts[1:])), name)
+        for row in tiers:
+            for name in ('AnisotropicFiltering', 'PointLightShadows', 'AmbientOcclusion'):
+                self.assertEqual(row[key(name)], '1')
+            self.assertEqual(row[key('Anisotropy')], '16')
+            self.assertFalse(any('Strength' in name or 'Radius' in name for _, name in row))
+        high_flags = {setting: value for setting, value in tiers[2].items()
+                      if setting not in [key(name) for name in ('ShadowedLights', 'EmissiveLightLimit',
+                                                               'ParticleLightLimit', 'ParticleShadowLimit')]}
+        self.assertEqual(high_flags, {setting: value for setting, value in tiers[3].items() if setting in high_flags})
+        # Selecting Low from a populated Max config must really remove both
+        # expensive features, not just change the label or shrink a budget.
+        lowered = quality.apply(quality.apply(b'', 'Max'), 'Low')
+        self.assertEqual(quality.detect(lowered), 'Low')
+        self.assertIn(b'CharacterShadows=0', lowered)
+        self.assertIn(b'EmissiveParticles=0', lowered)
+
     def test_duplicate_casefolded_settings_refuse_instead_of_guessing(self):
         bad = b'[EQ2Graphics]\nAnisotropy=16\n[eq2graphics]\nanisotropy=4\n'
         for action in (lambda: quality.apply(bad, 'Max'), lambda: quality.detect(bad)):
@@ -43,7 +69,7 @@ class QualitySettings(unittest.TestCase):
     def test_fresh_defaults_match_low_old_v2_leases_still_restore_and_custom_stays(self):
         fresh, lease = dlss.prepare_dlss_config(b'', profile='graphics-world-defaults')
         self.assertEqual(quality.detect(fresh), 'Low')
-        self.assertTrue(lease['schema'].endswith('-v6'))
+        self.assertTrue(lease['schema'].endswith('-v7'))
         custom = quality.apply(b'', 'Max').replace(b'Anisotropy=16', b'Anisotropy=4')
         refreshed, _ = dlss.prepare_dlss_config(custom, profile='graphics-world-defaults')
         self.assertIn(b'Anisotropy=4', refreshed)
