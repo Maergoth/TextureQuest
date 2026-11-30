@@ -97,7 +97,7 @@ class PublicGraphicsDefaults(unittest.TestCase):
     def test_fresh_public_defaults_and_conditional_restore(self):
         raw = b'; original\r\n[Foreign]\r\nKeep=1\r\n'
         after, lease = settings.prepare_dlss_config(raw, profile='graphics-world-aio-defaults')
-        self.assertTrue(lease['schema'].endswith('-v7'))
+        self.assertTrue(lease['schema'].endswith('-v8'))
         for key in ('FrameGeneration', 'ManagedSrEnabled', 'NeuralRendering',
                     'SmoothInterfaceText', 'SunLighting', 'CharacterShadows',
                     'EmissiveLights', 'EmissiveParticles', 'EmissiveObjects'):
@@ -111,7 +111,7 @@ class PublicGraphicsDefaults(unittest.TestCase):
         self.assertIn(b'ParticleLightStrengthV3=1.0\r\n', after)
         self.assertIn(b'ParticleLightStrengthUnits=3\r\n', after)
         self.assertNotIn(b'ParticleLightStrengthV2=', after)
-        self.assertIn(b'ParticleLightRadiusV2=1.0\r\n', after)
+        self.assertIn(b'ParticleLightRadiusV2=3.2\r\n', after)
         self.assertIn(b'ParticleLightRadiusUnits=2\r\n', after)
         self.assertNotIn(b'ParticleLightRadius=', after)
         self.assertEqual(settings.restore_dlss_config(after, lease), (raw, ()))
@@ -185,6 +185,7 @@ class PublicGraphicsDefaults(unittest.TestCase):
             ('ParticleLightRadius=16\nParticleLightRadiusUnits=2\n', False),
             ('ParticleLightRadius=invalid\n', False),
             ('ParticleLightRadiusV2=1\n', True),
+            ('ParticleLightRadiusV2=3.2\n', True),
             ('ParticleLightRadiusV2=0.2\nParticleLightRadius=5.03\n', True),
             ('ParticleLightRadiusV2=invalid\nParticleLightRadiusUnits=1\n', True),
         ):

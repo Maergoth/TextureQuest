@@ -4,6 +4,12 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.26 — Maximum particle radius by default
+
+- Set fresh particle-light radius to the existing slider maximum, 3.2x, in both the launcher and native renderer. This uses the existing 256-world-unit maximum reach; the radius scale and limits are unchanged.
+- Preserve saved radius choices and keep appearance preferences independent of quality presets. Low and Medium still disable particle lights; enabling them on a fresh profile uses the wider default.
+- Preserve historical installer settings leases, other lighting controls and texture data 1.3.0.
+
 ## 1.13.25 — Feature-based quality presets and wider particle lights
 
 - Max enables all preset-controlled lighting features at full supported budgets. High enables the same features at half those light and shadow counts. Medium disables particle lights; Low also disables character shadows, retaining ambient occlusion, native point-light shadows and 16x anisotropic filtering.

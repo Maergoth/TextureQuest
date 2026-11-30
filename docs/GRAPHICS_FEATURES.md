@@ -76,6 +76,10 @@ unchanged. This expands illumination and shadow-caster coverage, not the small
 near-source exclusion radius; it may add work in crowded scenes. Presets preserve
 the chosen radius, and Medium/Low skip particle lighting entirely.
 
+Starting with 1.13.26, fresh profiles default to the existing slider maximum,
+**3.2x** (256 world units). Existing saved radii remain unchanged. Selecting High
+or Max enables particle lighting without resetting a previously chosen radius.
+
 The shared shadow-map pool includes native and inferred lights; native lamps take
 priority. An emissive light is eligible only while a suitable shared slot exists.
 Consequently the displayed capacities are ceilings, not guaranteed simultaneous

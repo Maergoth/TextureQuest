@@ -1,6 +1,6 @@
 {
   "schema": "texturequest-quality-presets-v1",
-  "version": 4,
+  "version": 5,
   "default": "Low",
   "hardware_guidance": "Starting points for these GPU classes, not benchmarked FPS guarantees. Resolution, crowd size and other clients affect cost.",
   "presets": [
@@ -109,7 +109,7 @@
       "PointShadowSoftness": 1.6,
       "OwnLampShaders": false,
       "EmissiveLightStrength": 1.0,
-      "ParticleLightRadiusV2": 1.0,
+      "ParticleLightRadiusV2": 3.2,
       "ParticleLightRadiusUnits": 2,
       "PaintedEmissionLight": 0.25,
       "PaintedEmissionKept": 1.0,

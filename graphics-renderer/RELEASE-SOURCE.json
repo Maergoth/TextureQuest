@@ -12,7 +12,7 @@
     }
   },
   "permission": "Redistribution permission confirmed by the TextureQuest maintainer on 2026-11-02 in this project chat; upstream author was present in voice. This records that permission, not an invented open-source license. Dependency licenses remain separate.",
-  "revision": "TextureQuest 1.13.25 preset feature tiers and doubled particle reach",
+  "revision": "TextureQuest 1.13.26 maximum particle radius default",
   "integration_base_commit": "0a08af610cfd15c3cab3b365a182b88a671ff2b6",
   "files": [
     {
@@ -147,8 +147,8 @@
     },
     {
       "name": "particle_emission.hpp",
-      "bytes": 49526,
-      "sha256": "c4d685051fe9b00b08fafe0601b37d78cc47da283af29bc93e7b3e503fd96c46"
+      "bytes": 49555,
+      "sha256": "69c67e4fca19687e83789439ba66a3d0ada5bed1f6b6a5d8d49d95b2c5a522e4"
     },
     {
       "name": "particle_emission_policy.hpp",
@@ -167,8 +167,8 @@
     },
     {
       "name": "particle_radius_settings.hpp",
-      "bytes": 2181,
-      "sha256": "c284a78a4ae0395d08bccf107edd7a07653b1f64d829b11c646f51fc2167acde"
+      "bytes": 2184,
+      "sha256": "3cdde14ddd376cf68762e7f35b1708824a154621ba1cb04d7052032b600014e9"
     },
     {
       "name": "particle_retention_policy.hpp",
@@ -213,7 +213,7 @@
     {
       "name": "quality_presets.hpp",
       "bytes": 3896,
-      "sha256": "2bee5fa0e048edcb0ba263baf9d8e802514fcf0ef6464e0d144d66576d08877d"
+      "sha256": "385d1e97e8ba202105033c09ea91646266cc378ca811e6f8b09271644902a669"
     },
     {
       "name": "shadow_face_culling.hpp",
@@ -273,7 +273,7 @@
   ],
   "native_release_asset": {
     "bytes": 1289216,
-    "sha256": "34bd8592dc3833a554533dcaec3a8890e92a0cf2a8693915c0dcfd1a01a7a3fd"
+    "sha256": "63f493efa879b5d0ea2a5a45e00331da5ccfcad3a475a8206b9e3f66cf3faa0f"
   },
   "compile_targets": [
     "addon.cpp"
@@ -1026,5 +1026,19 @@
     },
     "game_validated": false,
     "hardware_benchmark": false
+  },
+  "release_1_13_26": {
+    "particle_radius_default": 3.2,
+    "displayed_maximum": 3.2,
+    "saved_values_preserved": true,
+    "scale_and_limits_unchanged": true,
+    "physical_maximum": 256,
+    "preset_independent": true,
+    "strict_native_build": {
+      "warnings": 0,
+      "actual_showIncludes": true,
+      "immutable_inputs": true
+    },
+    "game_validated": false
   }
 }

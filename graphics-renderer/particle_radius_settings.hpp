@@ -9,10 +9,10 @@ constexpr const char *LegacyKey = "ParticleLightRadius";
 constexpr const char *UnitsKey = "ParticleLightRadiusUnits";
 constexpr int Version = 2;
 constexpr float Reference = 5.0f;
-constexpr float Default = 1.0f;
 constexpr float LegacyMinimum = 0.25f, LegacyMaximum = 16.0f;
 constexpr float Minimum = LegacyMinimum / Reference;
 constexpr float Maximum = LegacyMaximum / Reference;
+constexpr float Default = Maximum;
 
 inline float Clean(float value)
 {
