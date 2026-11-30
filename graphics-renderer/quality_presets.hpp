@@ -9,17 +9,17 @@ template<class Visitor> bool VisitSettings(unsigned index, Visitor visit) {
         visit("AnisotropicFiltering", true);
         visit("Anisotropy", 16);
         visit("PointLightShadows", true);
-        visit("CharacterShadows", true);
-        visit("EmissiveLights", true);
-        visit("EmissiveParticles", true);
+        visit("CharacterShadows", false);
+        visit("EmissiveLights", false);
+        visit("EmissiveParticles", false);
         visit("EmissiveObjects", false);
         visit("SmoothEmissiveLighting", false);
         visit("AmbientOcclusion", true);
         visit("SunLighting", false);
         visit("ShadowedLights", 64);
-        visit("EmissiveLightLimit", 32);
+        visit("EmissiveLightLimit", 64);
         visit("ParticleLightLimit", 16);
-        visit("ParticleShadowLimit", 8);
+        visit("ParticleShadowLimit", 16);
         visit("SunShadowSoftening", false);
         return true;
     case 1:
@@ -28,15 +28,15 @@ template<class Visitor> bool VisitSettings(unsigned index, Visitor visit) {
         visit("PointLightShadows", true);
         visit("CharacterShadows", true);
         visit("EmissiveLights", true);
-        visit("EmissiveParticles", true);
+        visit("EmissiveParticles", false);
         visit("EmissiveObjects", true);
         visit("SmoothEmissiveLighting", false);
         visit("AmbientOcclusion", true);
         visit("SunLighting", false);
         visit("ShadowedLights", 128);
-        visit("EmissiveLightLimit", 96);
+        visit("EmissiveLightLimit", 128);
         visit("ParticleLightLimit", 32);
-        visit("ParticleShadowLimit", 24);
+        visit("ParticleShadowLimit", 32);
         visit("SunShadowSoftening", false);
         return true;
     case 2:
@@ -82,7 +82,8 @@ template<class Visitor> void VisitFreshDefaults(Visitor visit) {
     visit("PointShadowSoftness", 1.6f);
     visit("OwnLampShaders", false);
     visit("EmissiveLightStrength", 1.0f);
-    visit("ParticleLightRadius", 1.0f);
+    visit("ParticleLightRadiusV2", 3.2f);
+    visit("ParticleLightRadiusUnits", 2);
     visit("PaintedEmissionLight", 0.25f);
     visit("PaintedEmissionKept", 1.0f);
     visit("OcclusionRadius", 0.35f);

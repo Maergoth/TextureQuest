@@ -4,6 +4,27 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.26 — Maximum particle radius by default
+
+- Set fresh particle-light radius to the existing slider maximum, 3.2x, in both the launcher and native renderer. This uses the existing 256-world-unit maximum reach; the radius scale and limits are unchanged.
+- Preserve saved radius choices and keep appearance preferences independent of quality presets. Low and Medium still disable particle lights; enabling them on a fresh profile uses the wider default.
+- Preserve historical installer settings leases, other lighting controls and texture data 1.3.0.
+
+## 1.13.25 — Feature-based quality presets and wider particle lights
+
+- Max enables all preset-controlled lighting features at full supported budgets. High enables the same features at half those light and shadow counts. Medium disables particle lights; Low also disables character shadows, retaining ambient occlusion, native point-light shadows and 16x anisotropic filtering.
+- Particle-off tiers stop particle sampling and particle shadow work, including particle/character interactions. Low also disables object emission. Counts halve at each step; inactive features retain dormant valid limits for manual adjustments.
+- Double actual particle illumination reach at every radius setting, including saved settings: 1x now reaches twice as far as in 1.13.24. Keep the slider value, strength, source grouping and near-source shadow exclusion unchanged; the maximum particle reach increases from 128 to 256 world units.
+- Keep brightness, radius, softness and other appearance preferences independent of presets. Saved/custom settings survive updates; choose a preset again to apply its new switches. The installer and in-game menu use the same definitions.
+- Preserve historical installer settings leases and texture data 1.3.0. The tier ordering follows renderer work removed, not measured FPS guarantees for the named GPU classes.
+
+## 1.13.24 — Particle light radius baseline
+
+- Make particle light radius 1× equal the previous 5× reach. Fresh profiles start at this wider 1× baseline.
+- Convert existing saved radii without changing their reach: old 5× becomes 1×, old 1× becomes 0.2×. The displayed range is 0.05×–3.2×, retaining the same physical minimum, maximum and world-distance cap.
+- Keep radius independent of Low/Medium/High/Max presets. Preserve saved strength, source movement, shadow behavior and historical installer settings leases.
+- Retain the 1.13.23 idle-overhead fixes and texture data 1.3.0. Existing texture preparation is reused; no texture-content or native EQ2 INI changes.
+
 ## 1.13.23 — Lower idle hook overhead
 
 - Stop repeated owned-effect searches and depth queries after disabled or absent effects have been reconciled. Reloads, setting changes and technique events invalidate that result; active effects continue to use current handles and depth readiness.

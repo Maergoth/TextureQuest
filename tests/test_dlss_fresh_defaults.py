@@ -97,19 +97,23 @@ class PublicGraphicsDefaults(unittest.TestCase):
     def test_fresh_public_defaults_and_conditional_restore(self):
         raw = b'; original\r\n[Foreign]\r\nKeep=1\r\n'
         after, lease = settings.prepare_dlss_config(raw, profile='graphics-world-aio-defaults')
-        self.assertTrue(lease['schema'].endswith('-v5'))
+        self.assertTrue(lease['schema'].endswith('-v8'))
         for key in ('FrameGeneration', 'ManagedSrEnabled', 'NeuralRendering',
-                    'SmoothInterfaceText', 'SunLighting'):
+                    'SmoothInterfaceText', 'SunLighting', 'CharacterShadows',
+                    'EmissiveLights', 'EmissiveParticles', 'EmissiveObjects'):
             self.assertIn((key + '=0\r\n').encode(), after)
         self.assertIn(b'AmbientOcclusion=1\r\n', after)
         self.assertNotIn(b'ReflexLowLatency', after)
         self.assertIn(b'ShadowedLights=64\r\n', after)
-        self.assertIn(b'ParticleShadowLimit=8\r\n', after)
-        self.assertIn(b'EmissiveLightLimit=32\r\n', after)
+        self.assertIn(b'ParticleShadowLimit=16\r\n', after)
+        self.assertIn(b'EmissiveLightLimit=64\r\n', after)
         self.assertIn(b'ParticleLightLimit=16\r\n', after)
         self.assertIn(b'ParticleLightStrengthV3=1.0\r\n', after)
         self.assertIn(b'ParticleLightStrengthUnits=3\r\n', after)
         self.assertNotIn(b'ParticleLightStrengthV2=', after)
+        self.assertIn(b'ParticleLightRadiusV2=3.2\r\n', after)
+        self.assertIn(b'ParticleLightRadiusUnits=2\r\n', after)
+        self.assertNotIn(b'ParticleLightRadius=', after)
         self.assertEqual(settings.restore_dlss_config(after, lease), (raw, ()))
         edited = after.replace(b'PointLightShadows=1', b'PointLightShadows=0')
         restored, conflicts = settings.restore_dlss_config(edited, lease)
@@ -173,6 +177,61 @@ class PublicGraphicsDefaults(unittest.TestCase):
         restored, conflicts = settings.restore_dlss_config(edited, fixture['journal'])
         self.assertIn(b'ParticleLightStrengthV2=0.5', restored)
         self.assertIn('EQ2Graphics.ParticleLightStrengthV2', conflicts)
+
+    def test_radius_defaults_defer_to_legacy_and_keep_partial_current_saves(self):
+        for saved, has_current in (
+            ('ParticleLightRadius=5.03\n', False),
+            ('particlelightradius=1\n', False),
+            ('ParticleLightRadius=16\nParticleLightRadiusUnits=2\n', False),
+            ('ParticleLightRadius=invalid\n', False),
+            ('ParticleLightRadiusV2=1\n', True),
+            ('ParticleLightRadiusV2=3.2\n', True),
+            ('ParticleLightRadiusV2=0.2\nParticleLightRadius=5.03\n', True),
+            ('ParticleLightRadiusV2=invalid\nParticleLightRadiusUnits=1\n', True),
+        ):
+            with self.subTest(saved=saved):
+                raw = ('[eq2graphics]\n' + saved).encode()
+                after, lease = settings.prepare_dlss_config(raw, profile='graphics-world-defaults')
+                for line in raw.splitlines(keepends=True):
+                    self.assertIn(line, after)
+                if not has_current:
+                    self.assertNotIn(b'ParticleLightRadiusV2=', after)
+                    if 'ParticleLightRadiusUnits=' not in saved:
+                        self.assertNotIn(b'ParticleLightRadiusUnits=', after)
+                elif 'ParticleLightRadiusUnits=' not in saved:
+                    self.assertIn(b'ParticleLightRadiusUnits=2\n', after)
+                self.assertEqual(settings.prepare_dlss_config(after, profile='graphics-world-defaults')[0], after)
+                self.assertEqual(settings.restore_dlss_config(after, lease), (raw, ()))
+
+    def test_genuine_v5_defaults_lease_retains_original_radius_authority(self):
+        fixture = json.loads((Path(__file__).parent / 'fixtures/graphics-defaults-v5-lease.json').read_text())
+        raw, after = bytes.fromhex(fixture['raw_hex']), bytes.fromhex(fixture['after_hex'])
+        self.assertTrue(fixture['journal']['schema'].endswith('-v5'))
+        self.assertIn(b'ParticleLightRadius=1.0', after)
+        self.assertNotIn(b'ParticleLightRadiusV2=', after)
+        self.assertEqual(settings.restore_dlss_config(after, fixture['journal']), (raw, ()))
+        edited = after.replace(b'ParticleLightRadius=1.0', b'ParticleLightRadius=5.03')
+        restored, conflicts = settings.restore_dlss_config(edited, fixture['journal'])
+        self.assertIn(b'ParticleLightRadius=5.03', restored)
+        self.assertIn('EQ2Graphics.ParticleLightRadius', conflicts)
+
+
+    def test_genuine_v6_defaults_lease_retains_old_low_feature_authority(self):
+        fixture = json.loads((Path(__file__).parent / 'fixtures/graphics-defaults-v6-lease.json').read_text())
+        raw, after = bytes.fromhex(fixture['raw_hex']), bytes.fromhex(fixture['after_hex'])
+        self.assertTrue(fixture['journal']['schema'].endswith('-v6'))
+        self.assertIn(b'CharacterShadows=1', after)
+        self.assertIn(b'EmissiveParticles=1', after)
+        self.assertIn(b'ParticleLightRadiusV2=1.0', after)
+        self.assertEqual(settings.restore_dlss_config(after, fixture['journal']), (raw, ()))
+        # New defaults must not silently reapply a tier during app refresh.
+        refreshed, new_lease = settings.prepare_dlss_config(after, profile='graphics-world-defaults')
+        self.assertEqual(refreshed, after)
+        self.assertEqual(new_lease['changes'], [])
+        edited = after.replace(b'CharacterShadows=1', b'CharacterShadows=0')
+        restored, conflicts = settings.restore_dlss_config(edited, fixture['journal'])
+        self.assertIn(b'CharacterShadows=0', restored)
+        self.assertIn('EQ2Graphics.CharacterShadows', conflicts)
 
 
 if __name__ == '__main__':

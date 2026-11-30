@@ -3278,11 +3278,13 @@ static void DrawAdvancedSettings()
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Brightness of captured particle lights, independent of surface emissive strength.");
     float particleRadius = particle_field_policy::CleanRadius(particle_emission::Radius.load());
-    if (ImGui::SliderFloat("Particle light radius", &particleRadius, 0.25f, particle_field_policy::MaximumRadiusScale, "%.2fx",
+    if (ImGui::SliderFloat("Particle light radius", &particleRadius, particle_field_policy::MinimumRadiusScale, particle_field_policy::MaximumRadiusScale, "%.2fx",
             ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic))
     {
         particle_emission::Radius = particle_field_policy::CleanRadius(particleRadius);
-        reshade::set_config_value(nullptr, CONFIG_SECTION, "ParticleLightRadius", particle_emission::Radius.load());
+        particle_radius_settings::Store(particle_emission::Radius.load(), [](const char *key, auto value) {
+            reshade::set_config_value(nullptr, CONFIG_SECTION, key, value);
+        });
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lighting reach for particles. Larger ranges include more shadow casters and cost more.");
     ImGui::EndDisabled();
@@ -3603,9 +3605,14 @@ static void LoadSettings()
     particle_emission::Strength = particle_strength_settings::Load(
         [](const char *key, auto &value) { return reshade::get_config_value(nullptr, CONFIG_SECTION, key, value); },
         [](const char *key, auto value) { reshade::set_config_value(nullptr, CONFIG_SECTION, key, value); });
-    float particleRadius = particle_emission::Radius.load();
-    reshade::get_config_value(nullptr, CONFIG_SECTION, "ParticleLightRadius", particleRadius);
-    particle_emission::Radius = particle_field_policy::CleanRadius(particleRadius);
+    // Radius 1x now has the reach of old 5x; saved reach is converted once.
+    particle_emission::Radius = particle_radius_settings::Load(
+        [](const char *key, auto &value) { return reshade::get_config_value(nullptr, CONFIG_SECTION, key, value); },
+        [](const char *key, auto value) { reshade::set_config_value(nullptr, CONFIG_SECTION, key, value); },
+        [](const char *key) {
+            size_t size = 0;
+            return reshade::get_config_value(nullptr, CONFIG_SECTION, key, nullptr, &size);
+        });
 
     float paintedKept = glow::PaintedKept;
     float paintedLight=glow::PaintedLight;

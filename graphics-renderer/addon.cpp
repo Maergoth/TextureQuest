@@ -215,7 +215,12 @@ static bool TQPresetSetting(const char *name, T &value, bool apply)
     if (key == "ParticleLightStrength") return live(particle_emission::Strength);
     if (key == "ParticleLightStrengthV2") return live(particle_emission::Strength);
     if (key == "ParticleLightStrengthV3") return live(particle_emission::Strength);
-    if (key == "ParticleLightRadius") return live(particle_emission::Radius);
+    if (key == "ParticleLightRadiusV2") return live(particle_emission::Radius);
+    if (key == "ParticleLightRadius") {
+        if (apply) particle_emission::Radius = particle_radius_settings::FromLegacy(static_cast<float>(value));
+        else value = static_cast<T>(particle_radius_settings::ToLegacy(particle_emission::Radius.load()));
+        return true;
+    }
     if (key == "PaintedEmissionLight") return live(glow::PaintedLight);
     if (key == "PaintedEmissionKept") return live(glow::PaintedKept);
     if (key == "SmoothEmissiveLighting") return live(glow::SmoothLighting);
@@ -250,7 +255,7 @@ static bool TQPresetSetting(const char *name, T &value, bool apply)
     if (key == "SmoothIndoorTransition") return live(lightbuffer::SmoothIndoorTransition);
     if (key == "AmbientKept") return live(lightbuffer::AmbientKept);
     if (key == "TextureQuestSunSoftnessPreferenceRealSun" || key == "TextureQuestSunSoftnessUnits"
-        || key == "ParticleLightStrengthUnits") {
+        || key == "ParticleLightStrengthUnits" || key == "ParticleLightRadiusUnits") {
         if (!apply) reshade::get_config_value(nullptr, CONFIG_SECTION, name, value);
         return true;
     }
@@ -313,7 +318,7 @@ static bool TQHasExistingWorldSettings()
     tq_quality::VisitSettings(0, [&](const char *key, auto) { existing = present(key) || existing; });
     tq_quality::VisitFreshDefaults([&](const char *key, auto) { existing = present(key) || existing; });
     constexpr const char *legacy[] = {
-        "GlowLights", "GlowLightStrength", "PaintedGlowKept", "ShadowSoftness", "SunShadowSize", "ParticleLightStrength", "ParticleLightStrengthV2",
+        "GlowLights", "GlowLightStrength", "PaintedGlowKept", "ShadowSoftness", "SunShadowSize", "ParticleLightStrength", "ParticleLightStrengthV2", "ParticleLightRadius",
         "TextureQuestSunSoftnessPreference", "TextureQuestPresetVersion", "TextureQuestQualityPreset",
         "TextureQuestPreset2PreviousShadowSoftness", "TextureQuestPreset1PreviousShadowStrength",
         "TextureQuestPreset1PreviousShadowSoftness", "TextureQuestPreset1PreviousOcclusionRadius",
