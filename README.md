@@ -10,13 +10,13 @@ TextureQuest is a community texture pack for **EverQuest II Origins**. Its aim i
 
 AI-assisted upscaling adds finer surface detail while keeping the familiar look of Norrath. The pack includes **24,694 textures**, mostly at **1K or 2K**, with selected large creatures and heavily stretched surfaces at **4K**. It covers equipment, characters, creatures and environments. The texture pack keeps the game's models and animations; optional Graphical Effects below change lighting. Some fine detail is newly generated, and results vary by texture.
 
-## 1.13.26 local radius default
+## 1.13.26 radius default
 
 Fresh profiles now use the maximum **3.2x particle-light radius**. Existing saved
 radius choices and the slider's physical limits are unchanged. Quality presets
 continue to preserve appearance preferences.
 
-## 1.13.25 local lighting update
+## 1.13.25 lighting update
 
 Low now turns off particle lights and character shadows. Medium keeps character
 shadows but turns particle lights off. High enables the same lighting features as

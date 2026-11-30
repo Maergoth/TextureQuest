@@ -1,16 +1,24 @@
-# TextureQuest 1.13.23 — Lower idle hook overhead
+# TextureQuest 1.13.26 — Meaningful lighting presets and wider particle lights
 
-Remove unnecessary background work while preserving texture and lighting quality:
+This release brings the locally verified 1.13.24–1.13.26 changes to the public installer.
 
-- When **Show FPS** is off, skip FPS sampling and let ReShade avoid an otherwise unnecessary GUI frame. Home, other add-ons' overlays and ReShade messages/statistics remain available.
-- Stop repeated searches for owned effects after they are confirmed disabled or absent. Reloads and setting changes invalidate that result; active effects still use fresh handles and depth readiness.
-- Skip capture-only device queries when no capture is active. In the optional renderer, skip inactive sampler work and idle diagnostic frame collection.
-- Keep callback registration stable across toggles, and serialize FPS visibility changes across runtimes.
+| Preset | Light and shadow budgets | Particle lights | Character shadows |
+| --- | --- | --- | --- |
+| Max | Full supported limits | On | On |
+| High | Half Max | On | On |
+| Medium | Quarter Max | Off | On |
+| Low | Eighth Max | Off | Off |
 
-**No quality settings were reduced.** Texture bytes, mipmaps, filtering quality, light/shadow budgets, rendering algorithms and saved controls are unchanged. This publishes the same verified installer already installed locally as 1.13.23.
+Low also disables object emission. Ambient occlusion, point-light shadows and 16x anisotropic filtering remain enabled across tiers. High and Max enable the same preset-controlled lighting features. Disabled particle lighting stops its capture/readback and shadow work, including particle/character interactions; count reductions alone did not stop sampling.
 
-The native builds, focused lifecycle/concurrency checks, active-path comparisons, source invariants and packaged UI checks passed. The normal local update preserved saved settings, texture preparation and native EQ2 INI bytes. These checks establish less idle work; they do not establish an in-game FPS gain, explain the entire reported 10 FPS difference or promise zero ReShade overhead.
+**Particle-light reach is wider.** 1.13.24 normalized the radius display so old 5x became 1x without changing reach. 1.13.25 then deliberately doubled physical reach at each setting, including saved settings. Fresh profiles in 1.13.26 default to the existing maximum **3.2x**, reaching up to 256 world units. Existing saved radius choices remain intact; intensity, source grouping and the small near-source shadow exclusion are unchanged.
 
-Press **Home** to show or hide settings, then select **TextureQuest**. The installer's **What's new** displays the bundled changelog. Texture data remains **1.3.0**; existing texture preparation is reused.
+The launcher and in-game menu share the same presets. **After updating, select Low or Medium again to apply their revised switches**: updates preserve saved/custom controls, and an older tier can display Custom until reselected. Light strength, radius, colour and softness remain independent of preset choice. Frame Gen and Neural Rendering remain separate and start off on fresh profiles.
 
-[Full changelog](https://github.com/Maergoth/TextureQuest/blob/main/CHANGELOG.md) · [Implementation and remaining costs](https://github.com/Maergoth/TextureQuest/blob/main/docs/IDLE_HOOK_OVERHEAD.md)
+Press **Home** to show or hide settings, then select **TextureQuest**. The installer's **What's new** displays the bundled changelog.
+
+Texture data remains **1.3.0**. This is an app/hook update using the same installer already verified locally; existing texture preparation is reused. Native EQ2 INIs and the portable data folder are preserved.
+
+Strict renderer builds, focused native/default/installer-compatibility checks, independent review, packaged UI verification and normal local installation passed. Hardware-class labels are starting points, not measured FPS guarantees. Larger particle reach can increase work in dense scenes.
+
+[Full changelog](https://github.com/Maergoth/TextureQuest/blob/main/CHANGELOG.md) · [Graphics and preset guide](https://github.com/Maergoth/TextureQuest/blob/main/docs/GRAPHICS_FEATURES.md)
