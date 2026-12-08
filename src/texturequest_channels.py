@@ -3,8 +3,9 @@
 No stock channel, DDS or PAK download fallback is admitted. DDSStore below is
 only the local immutable cache/receipt reader also used by the graphics manager.
 """
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -18,12 +19,15 @@ from urllib.request import urlopen
 from texture_swapper import core
 from texturequest_latest import _read, version_number
 from texturequest_release import check_pause
-from texturequest_direct import _download
+from texturequest_direct import _download as download_archive
 from texturequest_dds_source import DDSStore, pin_file, verify_dds, _write_new, validate_pin, MAX_INDEX, REPOSITORY, API, need, sha
 from texturequest_shared_textures import group_key, resolve
 import texturequest_graphics_catalog as catalog
 import texturequest_graphics_vpk as vpk
 import texturequest_channel_codec as codec
+import texturequest_channel_delta as delta
+
+_download = partial(download_archive, retry_bad_transport=True)
 
 
 def validate_source(source):
@@ -31,9 +35,12 @@ def validate_source(source):
          all(source.get(k) is False for k in ('contains_stock_channels','contains_full_dds','contains_game_archives')),
          'This installer requires generated-channel data; full DDS/PAK downloads are not supported.')
     version_number(source['texture_version'])
+    overlay = source.get('format') == delta.FORMAT
+    need('format' not in source or overlay, 'Unsupported generated-channel manifest format')
     validate_pin(source['index'], MAX_INDEX, r'channel-index\.json')
     chunks=source['chunks']
-    need(isinstance(chunks,list) and 0<len(chunks)<=4096, 'Invalid channel chunk inventory')
+    need(isinstance(chunks,list) and len(chunks) <= (100000 if overlay else 4096)
+         and (chunks or overlay), 'Invalid channel chunk inventory')
     prefix=REPOSITORY+'/releases/download/v'+source['texture_version']+'/'
     for pin in [source['index'],*chunks]:
         need(pin['url']==prefix+pin['name'], 'Channel release URL differs')
@@ -42,6 +49,9 @@ def validate_source(source):
         need(type(chunk['objects']) is int and 0<chunk['objects']<=100000,'Invalid channel chunk count')
     need(len({c['name'] for c in chunks})==len(chunks) and
          sum(c['bytes'] for c in chunks)==source['compressed_download_bytes'],'Channel byte accounting')
+    if overlay:
+        delta.validate_descriptor(source)
+        validate_source(source['base'])
     return source
 
 
@@ -105,7 +115,8 @@ def validate_index(index, source, choices):
         key=group_key(row);need(key not in groups,'Duplicate source group');groups.add(key)
     need(set(pins)=={r['payload']['sha256'] for r in recipes},'Unreferenced payload')
     need(sum(o['bytes'] for o in objects)==source['generated_payload_bytes'],'Channel payload accounting')
-    for name,chunk in chunks.items():need(sum(o['chunk']==name for o in objects)==chunk['objects'],'Chunk cardinality differs')
+    chunk_counts = Counter(o['chunk'] for o in objects)
+    for name,chunk in chunks.items():need(chunk_counts[name]==chunk['objects'],'Chunk cardinality differs')
     bindings=[];ids=set()
     for named_row in named:
         before=named_row['released_binding'];recipe=by_id[named_row['recipe_id']]
@@ -122,6 +133,39 @@ def validate_index(index, source, choices):
     actual_aliases={r['id']:(r['selected'],r['original']) for r in index['aliases']['aliases']}
     need(len(actual_aliases)==len(bindings) and actual_aliases==expected_aliases,'Alias selection differs')
     return index
+
+
+def _cached_index(metadata, pin, opener, pause):
+    """Use the verified local copy, or fetch only this exact metadata file."""
+    path = core._plain(metadata / (pin['sha256'] + '.json'), metadata)
+    if not path.exists():
+        need(opener is not None, 'Required local channel index is missing')
+        raw = _read(pin['url'], pin['bytes'], opener, pause)
+        need(len(raw) == pin['bytes'] and sha(raw) == pin['sha256'], 'Channel index checksum')
+        _write_new(path, raw)
+    with catalog.held(path) as (stream, identity):
+        need(identity[2] == pin['bytes'], 'Channel index size differs')
+        raw = stream.read()
+    need(sha(raw) == pin['sha256'], 'Channel index checksum')
+    return core._json(raw)
+
+
+def load_inventory(source, choices, metadata, opener=None, pause=None):
+    index = _cached_index(metadata, source['index'], opener, pause)
+    if source.get('format') != delta.FORMAT:
+        validate_index(index, source, choices)
+        return index, source['chunks'], delta.zip_members(index['objects'])
+    base = source['base']
+    # For a future full baseline, compare its descriptor with the original
+    # tagged release before trusting its index or file pins. A refresh without
+    # an opener only reads a previously committed, exact-source preparation.
+    if base['texture_version'] not in delta.KNOWN_BASES and opener is not None:
+        url = REPOSITORY + '/releases/download/v' + base['texture_version'] + '/channel-source.json'
+        published = core._json(_read(url, 4 * 1024**2, opener, pause))
+        need(core._digest(published) == core._digest(base), 'Published full base release identity differs')
+    original = _cached_index(metadata, base['index'], opener, pause)
+    validate_index(original, base, choices)
+    return delta.materialize(source, index, original, choices, validate_index)
 
 
 def project(index, ready):
@@ -181,20 +225,14 @@ class ChannelStore(DDSStore):
                 if source['texture_version']==previous['texture_version']:
                     need(previous['source_sha256']==core._digest(source),'Published source changed without a version change')
             metadata=core._plain(self.base/'metadata',self.base);metadata.mkdir(exist_ok=True)
-            index_path=core._plain(metadata/(source['index']['sha256']+'.json'),metadata)
-            if not index_path.exists():
-                raw=_read(source['index']['url'],source['index']['bytes'],opener,pause)
-                need(len(raw)==source['index']['bytes'] and sha(raw)==source['index']['sha256'],'Channel index checksum')
-                _write_new(index_path,raw)
-            pin_file(index_path,source['index'])
-            index=validate_index(core._json(index_path.read_bytes()),source,choices)
+            index, transports, zip_entries = load_inventory(source, choices, metadata, opener, pause)
             self.objects.mkdir(exist_ok=True);core._plain(self.objects/'dds',self.objects).mkdir(exist_ok=True)
             downloads=core._plain(self.base/'downloads',self.base);downloads.mkdir(exist_ok=True)
             scratch=core._plain(self.base/'scratch',self.base);scratch.mkdir(exist_ok=True)
             assembler=codec.LocalAssembler(None,scratch,catalog)
             recipes=index['recipes'];ready=[];pending=[]
             total=len(recipes)
-            chunks={c['name']:c for c in source['chunks']}
+            chunks={c['name']:c for c in transports}
             chunk_rows=defaultdict(list)
             for row in recipes:chunk_rows[row['payload']['chunk']].append(row)
             cancelled=threading.Event()
@@ -214,7 +252,7 @@ class ChannelStore(DDSStore):
                 path=future.result()
                 check_pause(pause)
                 need(not in_use(),'Close EQ2 before building texture updates.')
-                expected={o['entry']:o for o in index['objects'] if o['chunk']==name}
+                expected=zip_entries[name]
                 with catalog.held(path),zipfile.ZipFile(path) as archive:
                     infos=archive.infolist()
                     need(len(infos)==len(expected) and {i.filename for i in infos}==set(expected),'Channel ZIP membership differs')

@@ -791,7 +791,13 @@ class TextureQuestApp:
         source = self.update_check.get('dds_source') or self.dds_source or {}
         count = source.get('named_texture_count', self.prepared.get('named_textures') if self.prepared else self.release.get('texture_count', 0))
         size = source.get('compressed_download_bytes', 17_669_319_485)
-        self.pack_description.configure(text=f"{count:,} textures · {human_bytes(size)} download")
+        if 'full_download_bytes' in source:
+            repairs = size + sum(chunk['bytes'] for chunk in source.get('inherited_chunks', []))
+            description = (f"{count:,} textures · {human_bytes(source['full_download_bytes'])} full download"
+                           f" · {human_bytes(repairs)} in individual updates")
+        else:
+            description = f"{count:,} textures · {human_bytes(size)} download"
+        self.pack_description.configure(text=description)
         fresh_source = self.update_check.get('dds_source')
         _, pack_notice = update_messages(self.update_check, self.app_version)
         self.pack_update_label.configure(text=self.update_check.get('dds_error') or

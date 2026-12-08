@@ -6,8 +6,8 @@ from texturequest_release import check_pause
 
 def _saved_runtime_refresh(game, source, choices, store, state, in_use, pause):
     """Reuse a current channel preparation, never claim a fresh game census."""
-    from texturequest_channels import validate_source, validate_index
-    from texturequest_dds_source import DDSStore, pin_file, need
+    from texturequest_channels import validate_source, load_inventory
+    from texturequest_dds_source import DDSStore, need
     from texturequest_texture_map import HEADER
     source = validate_source(source)
     game = core._plain(core.validate_game(game).parent)  # Directory/EXE admission only, no PAK census.
@@ -35,12 +35,8 @@ def _saved_runtime_refresh(game, source, choices, store, state, in_use, pause):
                     or coverage['selected_groups'] != source['selected_groups']
                     or not 0 < coverage['mapped_groups'] <= coverage['selected_groups']
                     or coverage['pending_groups'] != coverage['selected_groups'] - coverage['mapped_groups']): raise ValueError(repair)
-            index_path = core._plain(store.base / 'metadata' / (source['index']['sha256'] + '.json'), store.base)
-            pin_file(index_path, source['index'])
-            raw = index_path.read_bytes()
-            import hashlib
-            need(len(raw) == source['index']['bytes'] and hashlib.sha256(raw).hexdigest() == source['index']['sha256'], repair)
-            index = validate_index(core._json(raw), source, choices)
+            metadata = core._plain(store.base / 'metadata', store.base)
+            index, _, _ = load_inventory(source, choices, metadata, pause=pause)
             targets = {}
             for recipe in index['recipes']:
                 check_pause(pause)
