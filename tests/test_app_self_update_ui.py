@@ -43,6 +43,9 @@ def fake_app(folder):
     app.component_controls={'textures':Widget(),'effects':Widget()}
     app.component_graphics=types.SimpleNamespace(get=lambda:False)
     app.component_error=''
+    app.quality_snapshot=dict(choice=None,record_sha256=None);app.quality_error=''
+    app.quality_choice=MagicMock();app.quality_choice.get.return_value='Low'
+    app.quality_dropdown=Widget();app.quality_note=Widget()
     app.shortcut={'vk':106,'modifiers':0};app.dds_source=None;app.initial_pack=None
     app.loader_error='';app.loader_status_unknown=False;app.cache_guard=None
     app.legacy_uninstall_index=0;app.post_update_setup=False
@@ -77,6 +80,13 @@ class AppSelfUpdateUI(unittest.TestCase):
         def thread(*,target,daemon):
             self.assertTrue(daemon);self.work.append(target);return types.SimpleNamespace(start=lambda:None)
         self.stack.enter_context(patch.object(module.threading,'Thread',side_effect=thread))
+
+    def test_sparse_texture_description_reports_full_and_independent_update_sizes(self):
+        self.app.dds_source=dict(named_texture_count=8, full_download_bytes=2048,
+                                 compressed_download_bytes=256, inherited_chunks=[{'bytes': 512}])
+        self.app.refresh_controls()
+        expected=f"8 textures · {module.human_bytes(2048)} full download · {module.human_bytes(768)} in individual updates"
+        self.assertEqual(self.app.pack_description.cget('text'), expected)
 
     def test_one_click_runs_in_background_and_closes_only_after_matching_helper_ready(self):
         sentinel=self.app.state_dir/'saved-textures.marker';sentinel.write_bytes(b'keep')

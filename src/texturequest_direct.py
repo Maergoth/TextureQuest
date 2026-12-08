@@ -170,7 +170,7 @@ class DirectSwapper(core.Swapper):
         return super().status(game_dir) if verify else fast_install.status(self, game_dir)
 
 
-def _resume_journal(path, row, partial):
+def _resume_journal(path, row, partial, retry_bad_transport=False):
     if not path.exists():
         if partial.exists():
             raise ValueError("Unknown interrupted download is preserved: " + partial.name)
@@ -187,7 +187,13 @@ def _resume_journal(path, row, partial):
             or not isinstance(value["prefix_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", value["prefix_sha256"])):
         raise ValueError("Unknown or changed download journal is preserved")
     if not partial.exists() and value["bytes_written"]:
-        raise ValueError("Journaled download bytes are missing")
+        if retry_bad_transport and value["bytes_written"] == row["bytes"] and value["prefix_sha256"] != row["sha256"]:
+            # Our complete but invalid transport was discarded under handle
+            # custody. Reset only this exact failed checkpoint on the next try.
+            value.update(bytes_written=0, prefix_sha256=hashlib.sha256(b"").hexdigest())
+            core._atomic(path, value)
+        else:
+            raise ValueError("Journaled download bytes are missing")
     if partial.exists() and (not partial.is_file() or partial.stat().st_size != value["bytes_written"]):
         raise ValueError("Interrupted download length changed; preserved for recovery")
     return value
@@ -304,7 +310,7 @@ def _recover_retirement(folder, row, old, notify, pause):
         _complete_retirement(folder, journal, binding, held_new, held_retired, row, pause)
 
 
-def _download(row, folder, old=None, notify=None, pause=None, opener=urlopen):
+def _download(row, folder, old=None, notify=None, pause=None, opener=urlopen, *, retry_bad_transport=False):
     notify = notify or (lambda *_: None)
     folder = core._plain(folder)
     target = core._plain(folder / row["name"], folder)
@@ -316,7 +322,7 @@ def _download(row, folder, old=None, notify=None, pause=None, opener=urlopen):
             return target
         if old is None or not _matches(target, old, pause):
             raise ValueError("Unrecognized cached archive is preserved: " + target.name)
-    saved = _resume_journal(journal, row, partial)
+    saved = _resume_journal(journal, row, partial, retry_bad_transport)
     with DownloadCustody(partial) as owner:
         digest = hashlib.sha256()
         if saved["bytes_written"]:
@@ -380,6 +386,9 @@ def _download(row, folder, old=None, notify=None, pause=None, opener=urlopen):
                         notify("Downloading " + row["name"], count, row["bytes"])
                     if response.read(1):
                         raise ValueError("Archive response exceeds advertised length")
+        if retry_bad_transport and digest.hexdigest() != row["sha256"]:
+            owner.remove()
+            raise ValueError("Archive checksum differs: " + row["name"])
         owner.remember_verified(row, digest.hexdigest())
         _commit_download(folder, partial, target, row, old, notify, pause, new_owner=owner)
         journal.unlink()

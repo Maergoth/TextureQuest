@@ -4,6 +4,12 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.27 — Smaller texture updates and three repaired textures
+
+- Texture updates now reuse verified downloads from the base pack and fetch missing patch files individually. New installations use the same base and patches to prepare the current pack.
+- Texture pack 1.3.2 restores the original pattern of climbing scuffs in Butcherblock Mountains and replaces two Veeshan's Peak floor textures, 001 and 004.
+- On an existing installation, choose **Get app update** first. After the launcher restarts, use **Verify / Update textures** or **Finish upgrade** when prompted. The app update preserves your portable data folder. This release uses the graphics runtime from app 1.13.26.
+
 ## 1.13.26 — Maximum particle radius by default
 
 - Set fresh particle-light radius to the existing slider maximum, 3.2x, in both the launcher and native renderer. This uses the existing 256-world-unit maximum reach; the radius scale and limits are unchanged.
