@@ -1,5 +1,6 @@
 """Generated-channel installer: synthetic D-only VPKs and real CPU reconstruction."""
 import copy
+from contextlib import ExitStack
 import io
 import json
 from pathlib import Path
@@ -15,6 +16,7 @@ import numpy as np
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP/'src'))
 import texturequest_channels as channels
+import texturequest_loose_map as loose_map
 import texturequest_channel_codec as codec
 import texturequest_graphics_catalog as catalog
 from texture_swapper import core
@@ -106,6 +108,98 @@ class ChannelTests(unittest.TestCase):
 
     def prepare(self,**kwargs):
         return self.store.prepare(self.source,self.game,self.choices,opener=self.opener,**kwargs)
+
+    def native_fixture(self):
+        original, _, _, row, _ = self.examples[0]
+        layout, pixels, _ = catalog.decode_dds(original)
+        key = loose_map.xxhash.xxh3_128_intdigest(pixels)
+        stack = ExitStack()
+        stack.enter_context(patch.object(loose_map, 'VP_MASK_ROW', (key % 2**64, key >> 64, *layout[:4])))
+        stack.enter_context(patch.object(loose_map, 'VP_MASK_GROUP', channels.group_key(row)))
+        return stack
+
+    def test_native_mask_uses_game_without_building_its_cached_replacement(self):
+        first = self.examples[0][3]
+        with self.native_fixture():
+            prepared = self.prepare()
+            self.assertEqual(prepared['coverage']['mapped_groups'], 1)
+            self.assertEqual(prepared['coverage']['native_groups'], 1)
+            self.assertEqual(prepared['coverage']['pending_groups'], 0)
+            self.assertEqual(prepared['object_count'], 1)
+            self.assertFalse((self.store.objects / 'dds' / (first['object_sha256'] + '.dds')).exists())
+            self.assertIsNone(loose_map.native_mask_row(Path(prepared['map']['path']).read_bytes()))
+            self.store.verify_for_install(prepared)
+            # A patched original with its old path does not inherit this exact exemption.
+            originals = {row['member']: original for original, _, _, row, _ in self.examples}
+            originals[first['member']] += b'new patch'
+            (self.game/'paks/test.vpk').write_bytes(vpk(originals))
+            changed = self.prepare()
+            self.assertEqual(changed['coverage'].get('native_groups', 0), 0)
+            self.assertEqual(changed['coverage']['mapped_groups'], 1)
+            self.assertEqual(changed['coverage']['pending_groups'], 1)
+
+    def test_identical_mips_under_an_alias_stay_native(self):
+        first, other = self.examples
+        alias = dict(first[3], member='test/aliased-mask.dds')
+        # An alias may have a different header or exporter tail with the same GPU mip bytes.
+        alias_dds = first[0] + b'alias trailer'
+        alias['source'] = dict(alias['source'], dds_sha256=codec.sha(alias_dds))
+        (self.game/'paks/test.vpk').write_bytes(vpk({alias['member']: alias_dds, other[3]['member']: other[0]}))
+        with self.native_fixture():
+            local = channels.project(self.index, [other[4]])
+            local['named_textures'].append(alias)
+            raw, coverage = loose_map.build(self.game,local,[other[4]],self.index['aliases'],
+                self.store.objects,core._digest(self.source),native_recipes=[first[4]])
+            self.assertIsNone(loose_map.native_mask_row(raw))
+            self.assertEqual(coverage['native_groups'], [loose_map.VP_MASK_GROUP])
+            self.assertEqual(coverage['mapped_groups'], 1)
+            self.assertEqual(coverage['pending_groups'], 0)
+
+    def test_only_valid_native_mask_does_not_activate_an_empty_map(self):
+        import texturequest_setup as setup
+        first = self.examples[0]
+        (self.game/'paks/test.vpk').write_bytes(vpk({first[3]['member']:first[0]}))
+        previous = self.prepare()
+        self.assertEqual(previous['coverage']['mapped_groups'], 1)
+        with self.native_fixture(), patch.object(setup, 'ensure_closed'):
+            with self.assertRaisesRegex(ValueError, 'No compatible local game sources'):
+                self.prepare()
+            with self.assertRaisesRegex(ValueError, 'Verify / Update'):
+                setup._saved_runtime_refresh(self.game,self.source,self.choices,self.store,self.store.state_dir,lambda:False,None)
+            self.assertEqual(core._load(self.store.state_dir/'dds-prepared.json'), previous)
+
+    def test_normal_app_refresh_migrates_old_map_and_activates_only_other_rows(self):
+        import texturequest_setup as setup
+        from texturequest_graphics_proxy import GraphicsManager
+        from unittest.mock import MagicMock
+        previous = self.prepare()
+        previous_raw = Path(previous['map']['path']).read_bytes()
+        graphics = GraphicsManager(self.store.state_dir)
+        with patch('texturequest_graphics_proxy.ensure_closed'):
+            active = graphics._activate_prepared(self.game, previous)
+        callbacks = MagicMock()
+        callbacks.status.return_value = dict(installed=True)
+        callbacks.install.side_effect = lambda game, prepared, **kwargs: graphics._activate_prepared(game, prepared)
+        upgrade = MagicMock(state=self.store.state_dir)
+        with self.native_fixture(), patch.object(setup, 'ensure_closed'), patch('texturequest_graphics_proxy.ensure_closed'), \
+             patch.object(self.store, 'prepare', side_effect=AssertionError('Unexpected cache rebuild')):
+            with self.assertRaisesRegex(ValueError, 'Verify / Update'):
+                graphics._activate_prepared(self.game, previous)
+            _, current = setup.prepare_graphics(self.game, lambda **_: self.source, self.choices, self.store,
+                callbacks, upgrade, minimum=self.source['texture_version'], binding={}, in_use=lambda:False, upgrading=True)
+            self.assertEqual(current['coverage']['mapped_groups'], 1)
+            self.assertEqual(current['coverage']['native_groups'], 1)
+            self.assertEqual(current['coverage']['pending_groups'], 0)
+            self.assertEqual(current['objects'], previous['objects'])
+            self.assertEqual(Path(previous['map']['path']).read_bytes(), previous_raw)
+            at = loose_map.native_mask_row(previous_raw)
+            header = list(loose_map.wire.HEADER.unpack_from(previous_raw))
+            header[-2] -= 1
+            expected = loose_map.wire.HEADER.pack(*header) + previous_raw[loose_map.wire.HEADER.size:at] + previous_raw[at+loose_map.wire.ROW.size:]
+            self.assertEqual(active.read_bytes(), expected)
+            self.assertEqual(Path(current['map']['path']).read_bytes(), expected)
+            again = setup._saved_runtime_refresh(self.game,self.source,self.choices,self.store,self.store.state_dir,lambda:False,None)
+            self.assertEqual(again, current)
 
     def test_download_contains_only_generated_channels_and_local_outputs_are_exact(self):
         before=(self.game/'paks/test.vpk').read_bytes()

@@ -22,6 +22,7 @@ from texturequest_release import check_pause
 from texturequest_direct import _download as download_archive
 from texturequest_dds_source import DDSStore, pin_file, verify_dds, _write_new, validate_pin, MAX_INDEX, REPOSITORY, API, need, sha
 from texturequest_shared_textures import group_key, resolve
+import texturequest_loose_map as loose_map
 import texturequest_graphics_catalog as catalog
 import texturequest_graphics_vpk as vpk
 import texturequest_channel_codec as codec
@@ -209,8 +210,54 @@ class ChannelStore(DDSStore):
         value = super().saved()
         return value if value and value.get('distribution') == 'generated-channels-only' else None
 
+    def _save_map(self, raw):
+        maps = core._plain(self.base / 'maps', self.base)
+        maps.mkdir(exist_ok=True)
+        digest = sha(raw)
+        path = core._plain(maps / (digest + '.bin'), maps)
+        if not path.exists():
+            _write_new(path, raw)
+        pin = dict(path=str(path), bytes=len(raw), sha256=digest)
+        pin_file(path, pin)
+        return pin
+
+    def _commit(self, pointer, value):
+        if pointer.exists():
+            history = core._plain(self.base / 'receipts', self.base)
+            history.mkdir(exist_ok=True)
+            old = pointer.read_bytes()
+            saved = history / (sha(old) + '.json')
+            if not saved.exists():
+                _write_new(saved, old)
+        core._save(pointer, value)
+
+    def migrate_native_mask(self, saved, raw, index):
+        """Refresh an old, verified map without unpacking or scanning the other textures."""
+        offset = loose_map.native_mask_row(raw)
+        if offset is None:
+            return saved
+        need(any(group_key(row) == loose_map.VP_MASK_GROUP for row in index['recipes']),
+             'Saved native mask does not match the selected release')
+        summary = saved['coverage']
+        need(not summary.get('native_groups'), 'Saved native mask policy differs')
+        pin = summary['report']
+        report_path = core._plain(pin['path'], self.base / 'metadata')
+        pin_file(report_path, pin)
+        report = core._json(report_path.read_bytes())
+        header = list(loose_map.wire.HEADER.unpack_from(raw))
+        need(header[-2] == report['mapped_groups'] == summary['mapped_groups'], 'Saved coverage differs from map')
+        need(header[-2] > 1, 'No compatible replacement remains. Verify the other game sources before updating textures.')
+        header[-2] -= 1
+        updated = (loose_map.wire.HEADER.pack(*header) + raw[loose_map.wire.HEADER.size:offset]
+                   + raw[offset + loose_map.wire.ROW.size:])
+        need(loose_map.native_mask_row(updated) is None, 'Duplicate native mask key in saved map')
+        report.update(mapped_groups=header[-2], native_groups=[loose_map.VP_MASK_GROUP])
+        coverage = dict(summary, mapped_groups=header[-2], native_groups=1, report=self._metadata(report))
+        value = dict(saved, map=self._save_map(updated), coverage=coverage)
+        self._commit(core._plain(self.state_dir / 'dds-prepared.json', self.state_dir), value)
+        return value
+
     def prepare(self,source,game,choices,*,opener=urlopen,pause=None,progress=lambda _:None,overall=lambda *_:None,in_use=lambda:False):
-        from texturequest_loose_map import build
         source=validate_source(source);game=core._plain(core.validate_game(game).parent)
         self.base=core._plain(self.base,self.state_dir)
         self.objects=core._plain(self.objects,self.base)
@@ -231,10 +278,14 @@ class ChannelStore(DDSStore):
             scratch=core._plain(self.base/'scratch',self.base);scratch.mkdir(exist_ok=True)
             assembler=codec.LocalAssembler(None,scratch,catalog)
             recipes=index['recipes'];ready=[];pending=[]
+            native_recipes = [r for r in recipes if group_key(r) == loose_map.VP_MASK_GROUP]
+            native_ids = {r['id'] for r in native_recipes}
             total=len(recipes)
             chunks={c['name']:c for c in transports}
             chunk_rows=defaultdict(list)
-            for row in recipes:chunk_rows[row['payload']['chunk']].append(row)
+            for row in recipes:
+                if row['id'] not in native_ids:
+                    chunk_rows[row['payload']['chunk']].append(row)
             cancelled=threading.Event()
             def stopped():
                 return cancelled.is_set() or bool(pause and pause())
@@ -273,7 +324,7 @@ class ChannelStore(DDSStore):
             # checked. No whole-cache census precedes the first needed ZIP.
             # A failed scan cancels the owned worker before either lock exits.
             workers=ThreadPoolExecutor(max_workers=1)
-            active=None;checked=0
+            active=None;checked=len(native_ids)
             try:
                 for name,chunk in chunks.items():
                     check_pause(pause)
@@ -311,26 +362,23 @@ class ChannelStore(DDSStore):
             check_pause(pause);need(not in_use(),'Close EQ2 before activating texture updates.')
             need(ready,'No compatible local game sources were found. Patch EQ2 to stock, then try again.')
             local=project(index,ready)
-            raw,coverage=build(game,local,ready,index['aliases'],self.objects,core._digest(source),progress,pause)
+            raw,coverage=loose_map.build(game,local,ready,index['aliases'],self.objects,core._digest(source),progress,pause,
+                                        native_recipes=native_recipes)
             coverage['pending'].extend(pending)
             coverage['selected_groups']=len(recipes)
-            coverage['pending_groups']=len(recipes)-coverage['mapped_groups']
+            native_count=len(coverage.get('native_groups', ()))
+            coverage['pending_groups']=len(recipes)-coverage['mapped_groups']-native_count
             coverage['distribution']='generated-channels-only'
-            maps=core._plain(self.base/'maps',self.base);maps.mkdir(exist_ok=True)
-            map_path=core._plain(maps/(sha(raw)+'.bin'),maps)
-            if not map_path.exists():_write_new(map_path,raw)
             objects=sorted(local['objects'],key=lambda o:o['sha256'])
             value=dict(schema='texturequest-loose-dds-prepared-v1',texture_version=source['texture_version'],source_sha256=core._digest(source),
                        index_sha256=source['index']['sha256'],choices_sha256=core._digest(choices),game=str(game),object_root=str(self.objects),
                        objects=self._metadata(objects),object_count=len(objects),object_bytes=sum(o['bytes'] for o in objects),
                        named_textures=source['named_texture_count'],distribution='generated-channels-only',
-                       map=dict(path=str(map_path),bytes=len(raw),sha256=sha(raw)),
+                       map=self._save_map(raw),
                        coverage=dict(mapped_groups=coverage['mapped_groups'],selected_groups=len(recipes),pending_groups=coverage['pending_groups'],report=self._metadata(coverage)))
+            if native_count:
+                value['coverage']['native_groups']=native_count
             self.verify(value,full=False)
-            if pointer.exists():
-                history=core._plain(self.base/'receipts',self.base);history.mkdir(exist_ok=True)
-                old=pointer.read_bytes();saved=history/(sha(old)+'.json')
-                if not saved.exists():_write_new(saved,old)
-            core._save(pointer,value)
+            self._commit(pointer,value)
             progress('Textures ready.' if not coverage['pending_groups'] else str(coverage['pending_groups'])+' changed or missing source groups stay original; details saved in the coverage report.')
             return value

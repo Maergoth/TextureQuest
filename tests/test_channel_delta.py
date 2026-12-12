@@ -101,7 +101,7 @@ class TextureDelta(unittest.TestCase):
         (self.store.objects / 'dds' / (self.b[0]['recipe']['object_sha256'] + '.dds')).unlink()
         self.prepare(source)
         self.assertEqual(self.requests, [self.b[1]['url']])
-        self.prepare(source)
+        ready = self.prepare(source)
         self.assertEqual(self.requests, [])
         with patch.object(setup, 'ensure_closed'):
             self.assertEqual(setup._saved_runtime_refresh(self.game, source, self.choices, self.store, self.store.state_dir,

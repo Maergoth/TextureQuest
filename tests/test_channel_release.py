@@ -16,7 +16,7 @@ class ChannelRelease(unittest.TestCase):
 
     def test_manifest_has_no_pak_download_inventory(self):
         self.assertEqual(release.validate_manifest(self.manifest),self.manifest)
-        self.assertEqual(versions.texture_version(self.manifest),'1.3.2')
+        self.assertEqual(versions.texture_version(self.manifest),'1.3.3')
         self.assertEqual(self.manifest['archives'],[])
         self.assertTrue(versions.pack_identity(self.manifest))
 
