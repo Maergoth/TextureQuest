@@ -10,6 +10,10 @@ TextureQuest is a community texture pack for **EverQuest II Origins**. Its aim i
 
 AI-assisted upscaling adds finer surface detail while keeping the familiar look of Norrath. The pack includes **24,694 textures**, mostly at **1K or 2K**, with selected large creatures and heavily stretched surfaces at **4K**. It covers equipment, characters, creatures and environments. The texture pack keeps the game's models and animations; optional Graphical Effects below change lighting. Some fine detail is newly generated, and results vary by texture.
 
+## 1.13.28 Veeshan’s Peak floor update
+
+Texture pack **1.3.3** brings the rippled dirt and decorative paving closer to their original tones. The launcher uses EQ2’s original dirt blend mask to soften the small checks where the surfaces meet. Select **Get app update**, then close EQ2 and select **Verify / Update textures** or **Finish upgrade** after the launcher restarts. [Changelog](CHANGELOG.md)
+
 ## 1.13.27 texture updates
 
 Texture pack **1.3.2** restores the climbing scuffs in Butcherblock Mountains and updates two Veeshan's Peak floors. The launcher reuses verified base downloads and fetches missing texture patches individually. Existing users can select **Get app update**, then **Verify / Update textures** or **Finish upgrade** after the app restarts. [Changelog](CHANGELOG.md)

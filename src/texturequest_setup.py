@@ -7,8 +7,8 @@ from texturequest_release import check_pause
 def _saved_runtime_refresh(game, source, choices, store, state, in_use, pause):
     """Reuse a current channel preparation, never claim a fresh game census."""
     from texturequest_channels import validate_source, load_inventory
-    from texturequest_dds_source import DDSStore, need
-    from texturequest_texture_map import HEADER
+    from texturequest_dds_source import DDSStore, need, sha
+    from texturequest_texture_map import HEADER, MAX_BYTES
     source = validate_source(source)
     game = core._plain(core.validate_game(game).parent)  # Directory/EXE admission only, no PAK census.
     with core._lock(state / 'operation.lock'), core._lock(state / 'sideload/helper-owner.lock'):
@@ -31,10 +31,12 @@ def _saved_runtime_refresh(game, source, choices, store, state, in_use, pause):
             need(all(saved.get(key) == value for key, value in expected.items()), repair)
             need(core._plain(saved['game']) == core._plain(game), repair)
             coverage = saved['coverage']
+            native = coverage.get('native_groups', 0)
             if (any(type(coverage.get(key)) is not int for key in ('mapped_groups', 'selected_groups', 'pending_groups'))
+                    or type(native) is not int or native not in (0, 1)
                     or coverage['selected_groups'] != source['selected_groups']
-                    or not 0 < coverage['mapped_groups'] <= coverage['selected_groups']
-                    or coverage['pending_groups'] != coverage['selected_groups'] - coverage['mapped_groups']): raise ValueError(repair)
+                    or not 0 < coverage['mapped_groups'] <= coverage['selected_groups'] - native
+                    or coverage['pending_groups'] != coverage['selected_groups'] - coverage['mapped_groups'] - native): raise ValueError(repair)
             metadata = core._plain(store.base / 'metadata', store.base)
             index, _, _ = load_inventory(source, choices, metadata, pause=pause)
             targets = {}
@@ -49,12 +51,13 @@ def _saved_runtime_refresh(game, source, choices, store, state, in_use, pause):
             need(rows and len({row['sha256'] for row in rows}) == len(rows) and all(row == targets.get(row['sha256']) for row in rows), repair)
             map_path = core._plain(saved['map']['path'], store.base)
             with map_path.open('rb') as stream:
-                prefix = stream.read(HEADER.size)
-            need(len(prefix) == HEADER.size, repair)
-            header = HEADER.unpack(prefix)
+                need(HEADER.size <= saved['map']['bytes'] <= MAX_BYTES, repair)
+                raw = stream.read(saved['map']['bytes'] + 1)
+            need(len(raw) == saved['map']['bytes'] and sha(raw) == saved['map']['sha256'], repair)
+            header = HEADER.unpack_from(raw)
             need(header[0] == b'TQMAP002' and header[1:4] == tuple(map(int, source['texture_version'].split('.'))) and header[4].hex() == expected['source_sha256'], repair)
             need(core._load(pointer) == saved, repair)
-            return saved
+            return store.migrate_native_mask(saved, raw, index)
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise ValueError(repair) from error
 

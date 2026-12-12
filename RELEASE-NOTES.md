@@ -1,9 +1,7 @@
-# TextureQuest 1.13.27 — Climbing wall and Veeshan's Peak floor fixes
+# TextureQuest 1.13.28 — Veeshan’s Peak floor update
 
-Texture pack **1.3.2** restores the scuffed climbing wall in Butcherblock Mountains and updates two Veeshan's Peak floors, 001 and 004.
+Texture pack **1.3.3** softens the fine checker pattern where rippled dirt meets decorative paving in Veeshan’s Peak. Two color updates restore the original tones while retaining fine surface detail. The launcher uses the game’s original blend mask.
 
-App **1.13.27** adds support for individual texture patches. An installation with a verified base pack downloads the missing patches for this update. A new installation downloads the base content it needs and applies the current patches.
+Select **Get app update** and let the launcher restart. Close EQ2, then select **Verify / Update textures** or **Finish upgrade** if prompted. An installation with a complete 1.3.2 cache needs only the two new texture downloads and the release metadata.
 
-To update an existing installation, open TextureQuest, select **Get app update**, and let the launcher restart. Close EQ2, then select **Verify / Update textures** or **Finish upgrade** when prompted. The portable data folder carries over through the app update.
-
-This release uses the same graphics runtime as app 1.13.26. [Full changelog](https://github.com/Maergoth/TextureQuest/blob/main/CHANGELOG.md)
+The repair was compared offline at the angle of the reported screenshot. [Full changelog](https://github.com/Maergoth/TextureQuest/blob/main/CHANGELOG.md)

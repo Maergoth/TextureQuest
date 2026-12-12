@@ -16,6 +16,27 @@ from texturequest_release import check_pause
 
 FILE = struct.Struct('<QI32s')
 
+# The original 512px BC2 blend mask supplies native alpha to Veeshan's Peak.
+# Match the source group, including identical aliases, independently of its replacement.
+VP_MASK_GROUP = '981d087e7c9f555a108f0c82b5dfd1eab3f4d5896e30467b6f6fb34bfc4921fa'
+VP_MASK_ROW = (0xde1997feba22c729, 0x5fd4ae9d9365f808, 512, 512, 8, 2)
+
+
+def native_mask_row(raw):
+    """Locate the one GPU fingerprint/layout in a verified loose map, if present."""
+    if not wire.HEADER.size <= len(raw) <= wire.MAX_BYTES:
+        raise ValueError('Invalid loose map size')
+    header = wire.HEADER.unpack_from(raw)
+    files, stocks, rows, strings = header[-4:]
+    start = wire.HEADER.size + FILE.size * files + wire.STOCK_ARCHIVE.size * stocks
+    end = start + wire.ROW.size * rows
+    if header[0] != b'TQMAP002' or rows > wire.MAX_ROWS or end + strings != len(raw):
+        raise ValueError('Invalid loose map layout')
+    for i, row in enumerate(wire.ROW.iter_unpack(memoryview(raw)[start:end])):
+        if row[:6] == VP_MASK_ROW:
+            return start + i * wire.ROW.size
+    return None
+
 
 def write_map(version, digest, objects, stocks, rows):
     strings, offsets = bytearray(), {}
@@ -37,16 +58,19 @@ def write_map(version, digest, objects, stocks, rows):
     return header + b''.join(files + archives + packed) + strings
 
 
-def build(game, index, selected, aliases, object_root, digest, progress=lambda _: None, pause=None):
+def build(game, index, selected, aliases, object_root, digest, progress=lambda _: None, pause=None, *, native_recipes=()):
     object_root, game = core._plain(object_root), core._plain(game)
     choices = {group_key(row): row for row in selected}
+    native = {group_key(row) for row in native_recipes}
+    matched_native = set()
     objects_by_sha = {o['sha256']: o for o in index['objects']}
     wanted = sorted({row['object_sha256'] for row in selected})
     objects = [objects_by_sha[s] for s in wanted]
     file_ids = {o['sha256']: n for n, o in enumerate(objects)}
     by_owner = defaultdict(list)
     for row in index['named_textures']:
-        if group_key(row) in choices:
+        key = group_key(row)
+        if key in choices or key in native:
             by_owner[row['owner']].append(row)
     mapped, pending, stocks, key_groups = {}, [], [], {}
     for number, (owner, rows) in enumerate(sorted(by_owner.items()), 1):
@@ -65,7 +89,7 @@ def build(game, index, selected, aliases, object_root, digest, progress=lambda _
             for row in rows:
                 check_pause(pause)
                 key = group_key(row)
-                if key in mapped:
+                if key in mapped or key in matched_native:
                     continue
                 entry = entries.get(row['member'])
                 if not entry:
@@ -78,6 +102,9 @@ def build(game, index, selected, aliases, object_root, digest, progress=lambda _
                 except ValueError:
                     continue
                 if list(layout) != row['source']['layout'] or catalog.fingerprint(layout, pixels) != row['source']['fingerprint']:
+                    continue
+                if key in native:
+                    matched_native.add(key)
                     continue
                 target = choices[key]
                 obj = objects_by_sha[target['object_sha256']]
@@ -96,7 +123,7 @@ def build(game, index, selected, aliases, object_root, digest, progress=lambda _
         if len(keys) > 1:
             for key in keys:
                 mapped.pop(key, None)
-    missing = sorted(set(choices) - set(mapped))
+    missing = sorted((set(choices) - set(mapped)) | (native - matched_native))
     pending.extend(dict(group=k, reason='current-source-unmatched') for k in missing)
     pending.extend(aliases['pending'])
     if not mapped:
@@ -104,6 +131,9 @@ def build(game, index, selected, aliases, object_root, digest, progress=lambda _
     raw = write_map(index['texture_version'], digest, objects, stocks, list(mapped.values()))
     if len(raw) > wire.MAX_BYTES:
         raise ValueError('Loose texture map exceeds supported size')
-    return raw, dict(mapped_groups=len(mapped), selected_groups=len(selected), pending=pending,
+    coverage = dict(mapped_groups=len(mapped), selected_groups=len(selected) + len(native), pending=pending,
                      pending_groups=len(missing) + len(aliases['pending']),
                      alias_count=len(aliases['aliases']), shared_aliases=aliases['aliases'])
+    if matched_native:
+        coverage['native_groups'] = sorted(matched_native)
+    return raw, coverage

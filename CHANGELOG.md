@@ -4,6 +4,12 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.28 — Veeshan’s Peak dirt and paving
+
+- Texture pack 1.3.3 restores the original tones of the rippled dirt and decorative paving while retaining fine surface detail. This reduces the contrast that made the small checker pattern stand out where the two surfaces meet.
+- The launcher lets EQ2 use its original dirt blend mask for these Veeshan’s Peak materials. The pack reuses earlier downloads and adds two individual color updates. The app uses the graphics runtime from 1.13.27.
+- Select **Get app update**. After the launcher restarts, close EQ2 and select **Verify / Update textures** or **Finish upgrade** if prompted. The floor repair was compared offline at the angle of the reported screenshot.
+
 ## 1.13.27 — Smaller texture updates and three repaired textures
 
 - Texture updates now reuse verified downloads from the base pack and fetch missing patch files individually. New installations use the same base and patches to prepare the current pack.

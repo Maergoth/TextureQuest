@@ -197,7 +197,11 @@ class DDSStore:
                 pin_file(path, obj)
         map_path = core._plain(prepared['map']['path'], self.base)
         pin_file(map_path, prepared['map'])
-        need(map_path.read_bytes()[:8] == b'TQMAP002', 'Prepared DDS map format differs')
+        raw = map_path.read_bytes()
+        need(raw[:8] == b'TQMAP002', 'Prepared DDS map format differs')
+        if prepared.get('distribution') == 'generated-channels-only':
+            from texturequest_loose_map import native_mask_row
+            need(native_mask_row(raw) is None, 'Update the prepared map to use the original floor blend mask')
         return prepared
 
     def verify_for_install(self, prepared):
@@ -231,8 +235,12 @@ class DDSStore:
             need(HEADER.size <= map_pin['bytes'] <= MAX_BYTES, repair)
             map_path = core._plain(map_pin['path'], self.base)
             with catalog.held(map_path) as (stream, identity):
-                need(identity[2] == map_pin['bytes'] and catalog.sha_file(stream) == map_pin['sha256'], repair)
-                header = HEADER.unpack(stream.read(HEADER.size))
+                need(identity[2] == map_pin['bytes'], repair)
+                raw = stream.read(map_pin['bytes'])
+                need(sha(raw) == map_pin['sha256'], repair)
+                from texturequest_loose_map import native_mask_row
+                need(native_mask_row(raw) is None, repair)
+                header = HEADER.unpack_from(raw)
                 need(header[0] == b'TQMAP002' and header[1:4] == tuple(map(int, prepared['texture_version'].split('.'))) and
                      header[4].hex() == prepared['source_sha256'], repair)
             need(DDSStore.summary(self) == saved, repair)
