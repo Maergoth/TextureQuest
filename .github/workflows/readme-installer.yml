@@ -1,0 +1,52 @@
+name: Update README installer link
+
+on:
+  release:
+    types: [published, released, edited, unpublished, deleted]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: readme-installer-link
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Point both download links at the latest stable Windows ZIP
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import base64, json, os, re, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          def get(path):
+              return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/{path}"]))
+
+          # An older release can be edited or published without becoming latest.
+          release = get("releases/latest")
+          tag = release["tag_name"]
+          if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+              raise SystemExit("Unexpected app release tag")
+          name = f"TextureQuest-Installer-{tag[1:]}-windows-x64.zip"
+          url = f"https://github.com/{repo}/releases/download/{tag}/{name}"
+          if not any(a["browser_download_url"] == url and a["state"] == "uploaded"
+                     and a["size"] > 0 for a in release["assets"]):
+              raise SystemExit(f"Missing installer on {tag}")
+
+          file = get("contents/README.md")
+          original = base64.b64decode(file["content"]).decode("utf-8")
+          updated, count = re.subn(r"(?m)^\[windows-installer\]: \S+",
+                                   f"[windows-installer]: {url}", original)
+          if count != 1:
+              raise SystemExit("Expected one windows-installer link definition")
+          if updated == original:
+              print(f"README already links to {tag}")
+          else:
+              change = dict(sha=file["sha"], message=f"Link README to the {tag} installer",
+                            content=base64.b64encode(updated.encode("utf-8")).decode("ascii"))
+              subprocess.run(["gh", "api", "--method", "PUT", f"repos/{repo}/contents/README.md",
+                              "--input", "-", "--silent"], input=json.dumps(change), text=True, check=True)

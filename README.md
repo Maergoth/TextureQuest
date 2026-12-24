@@ -4,9 +4,9 @@
 
 **More detail. The EverQuest II you remember.**
 
-**[Download the latest TextureQuest release for Windows](https://github.com/Maergoth/TextureQuest/releases/latest)**
+**[Download the latest TextureQuest installer for Windows (64-bit ZIP)][windows-installer]** · [Installation instructions](#download-and-install)
 
-Under **Assets**, choose the ZIP file that starts with `TextureQuest-Installer-`.
+[windows-installer]: https://github.com/Maergoth/TextureQuest/releases/download/v1.13.28/TextureQuest-Installer-1.13.28-windows-x64.zip
 
 **[Changelog / What's new](CHANGELOG.md)** · [Developer changelog workflow](docs/CHANGELOG-WORKFLOW.md)
 
@@ -122,7 +122,7 @@ are not guaranteed by controlled checks.
 
 ## Download and install
 
-**[Download TextureQuest for Windows](https://github.com/Maergoth/TextureQuest/releases/latest)**
+**[Download TextureQuest for Windows][windows-installer]**
 
 1. Patch EQ2 Origins, then close the game and launcher. If you previously replaced PAKs, use the official patcher to restore stock files before installing the hook.
 2. Extract the app outside your game folder. Keep your existing **data** folder alongside **TextureQuest.exe**.
