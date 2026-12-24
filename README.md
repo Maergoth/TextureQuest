@@ -4,6 +4,10 @@
 
 **More detail. The EverQuest II you remember.**
 
+**[Download the latest TextureQuest release for Windows](https://github.com/Maergoth/TextureQuest/releases/latest)**
+
+Under **Assets**, choose the ZIP file that starts with `TextureQuest-Installer-`.
+
 **[Changelog / What's new](CHANGELOG.md)** · [Developer changelog workflow](docs/CHANGELOG-WORKFLOW.md)
 
 TextureQuest is a community texture pack for **EverQuest II Origins**. Its aim is to retain the game's original style, recognizable designs and art direction while bringing out the detail in armor, creatures, signs, buildings and terrain.
