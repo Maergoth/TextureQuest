@@ -4,7 +4,13 @@
 
 **More detail. The EverQuest II you remember.**
 
-**[Download the latest TextureQuest installer for Windows (64-bit ZIP)][windows-installer]** · [Installation instructions](#download-and-install)
+<div align="center">
+
+[![Download the latest TextureQuest installer for Windows (64-bit ZIP)](docs/images/download-windows.svg)][windows-installer]
+
+[Installation instructions](#download-and-install)
+
+</div>
 
 [windows-installer]: https://github.com/Maergoth/TextureQuest/releases/download/v1.13.28/TextureQuest-Installer-1.13.28-windows-x64.zip
 
