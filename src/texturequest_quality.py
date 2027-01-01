@@ -55,9 +55,9 @@ def fresh_values():
 
 def description(name):
     if name == CUSTOM:
-        return 'Custom performance settings. Presets change feature switches and budgets; your light strength, radius, colour and softness are kept.'
+        return 'Custom settings. Low temporarily pauses surface colour and interface smoothing. Frame generation and neural rendering are independent.'
     row = preset(name)
-    return row['target'] + ' class · ' + row.get('description', '') + ' Keeps your appearance settings.'
+    return row['target'] + ' class · ' + row.get('description', '') + ' Keeps your light strength, radius and softness.'
 
 
 def _same(left, right):
@@ -71,6 +71,10 @@ def _same(left, right):
 
 SUN_ENABLE = ('EQ2Graphics', 'SunShadowSoftening')
 SCENE_AA = ('EQ2Graphics', 'SceneAA')
+LOW_PAUSED = {('EQ2Graphics', 'SmoothInterfaceText'): ('EQ2Graphics', 'TextureQuestLowSmoothInterfaceText'),
+              ('EQ2Graphics', 'SurfaceSaturation'): ('EQ2Graphics', 'TextureQuestLowSurfaceSaturation')}
+OLD_LOW_ENABLED = frozenset(('EQ2Graphics', key) for key in
+                            ('AnisotropicFiltering', 'AmbientOcclusion', 'PointLightShadows'))
 SUN_KEYS = ('SunSoftness', 'SunShadowSize', 'TextureQuestSunSoftnessPreferenceRealSun',
             'TextureQuestSunSoftnessPreference', 'TextureQuestSunSoftnessUnits')
 
@@ -111,15 +115,75 @@ def _sun_settings(lines):
     return active, preference if preference > 0 else default
 
 
+def _legacy_low(lines, rows):
+    """Identify the complete pre-AA Low tier, never a label or partial profile."""
+    if rows[SCENE_AA] or any(len(indices) > 1 for indices in rows.values()):
+        return False
+    expected = values('Low')
+    expected.pop(SCENE_AA)
+    expected.pop(SUN_ENABLE)
+    expected.update(dict.fromkeys(OLD_LOW_ENABLED, '1'))
+    for key, value in expected.items():
+        if not rows[key]:
+            if key in LOW_PAUSED:  # absent appearance controls default to off
+                continue
+            return False
+        current = _assignment(lines[rows[key][0]])[2]
+        if key in OLD_LOW_ENABLED and current.split(';', 1)[0].split('#', 1)[0].strip() != '1':
+            return False
+        if not _same(current, value):
+            return False
+    try:
+        return _sun_settings(lines)[0] == 0
+    except ValueError:
+        return False
+
+
+def legacy_low(lines):
+    rows, _ = _parse(lines, values('Low'), casefold=True)
+    return _legacy_low(lines, rows)
+
+
+def _pause_appearance(lines, low, expected):
+    """Match the in-game Low-only preference handling, including repeated Low."""
+    rows, _ = _parse(lines, {*LOW_PAUSED, *LOW_PAUSED.values()}, casefold=True)
+    def number(key, maximum):
+        if not rows[key]:
+            return 0.0
+        if len(rows[key]) != 1:
+            raise ValueError('Duplicate quality settings; current settings were kept.')
+        raw = _assignment(lines[rows[key][0]])[2].split(';', 1)[0].split('#', 1)[0].strip()
+        try:
+            value = float(raw)
+        except ValueError as error:
+            raise ValueError('Invalid appearance setting; current settings were kept.') from error
+        if not 0 <= value <= maximum or (maximum == 1 and value not in (0, 1)):
+            raise ValueError('Invalid appearance setting; current settings were kept.')
+        return value
+    for key, saved in LOW_PAUSED.items():
+        maximum = 1 if key[1] == 'SmoothInterfaceText' else 100
+        remembered = number(saved, maximum)
+        if low:
+            active = number(key, maximum)
+            if active > 0:
+                expected[saved] = str(int(active)) if active.is_integer() else str(active)
+        elif remembered > 0:
+            if number(key, maximum) == 0:
+                expected[key] = str(int(remembered)) if remembered.is_integer() else str(remembered)
+            expected[saved] = '0'
+
+
 def detect(raw):
     """Match effective performance controls; appearance edits keep the tier."""
     lines, _ = _decode(raw)
-    defaults = values('Low')
+    defaults = {key for name in NAMES for key in values(name)}
     rows, sections = _parse(lines, defaults, casefold=True)
     if any(len(indices) > 1 for indices in rows.values()):
         raise ValueError('Duplicate quality settings; current settings were kept.')
     # A genuinely absent world profile uses the renderer's fresh Low defaults.
     if not any(section.casefold() == 'eq2graphics' for _, section in sections):
+        return 'Low'
+    if _legacy_low(lines, rows):
         return 'Low'
     sun_enabled = _sun_settings(lines)[0] > 0
     for name in NAMES:
@@ -140,6 +204,7 @@ def apply(raw, name):
     """Replace performance switches/budgets, preserving appearance and comments."""
     expected = values(name)
     lines, bom = _decode(raw)
+    _pause_appearance(lines, name == 'Low', expected)
     enabled = expected.pop(SUN_ENABLE) == '1'
     active, preference = _sun_settings(lines)
     # Turning off remembers the actual active magnitude. Turning on restores it;

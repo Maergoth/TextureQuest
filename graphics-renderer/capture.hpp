@@ -109,10 +109,10 @@ static PipelineClass FindClass(uint64_t handle)
     return found == Classes.end() ? PipelineClass {} : found->second;
 }
 
-static void ClearBindings()
+static std::atomic<Phase> State = Phase::Idle;
+
+static void ClearCaptureBindings()
 {
-    VertexShader=PixelShader=BlendState=DepthState=0;
-    VertexClass=PixelClass=BlendClass={};
     RenderTargetCount=0;DepthTarget={};VertexBuffer={};IndexBuffer={};
     VertexOffset=IndexOffset=0;VertexStride=0;
     std::fill(std::begin(RenderTargets),std::end(RenderTargets),resource_view{});
@@ -121,12 +121,72 @@ static void ClearBindings()
     std::fill(std::begin(PixelResources),std::end(PixelResources),resource_view{});
 }
 
+static void ClearBindings()
+{
+    VertexShader=PixelShader=BlendState=DepthState=0;
+    VertexClass=PixelClass=BlendClass={};
+    ClearCaptureBindings();
+}
+
+// These slots can remain bound across Present. Seed them once so the first
+// captured draw also includes state set before the capture hooks were attached.
+static void RefreshCaptureBindings(ID3D11DeviceContext *ctx)
+{
+    ClearCaptureBindings();
+    Microsoft::WRL::ComPtr<ID3D11Buffer>vb,ib;UINT stride=0,vertexOffset=0,indexOffset=0;DXGI_FORMAT format{};
+    ctx->IAGetVertexBuffers(0,1,&vb,&stride,&vertexOffset);ctx->IAGetIndexBuffer(&ib,&format,&indexOffset);
+    VertexBuffer={reinterpret_cast<uintptr_t>(vb.Get())};VertexStride=stride;VertexOffset=vertexOffset;
+    IndexBuffer={reinterpret_cast<uintptr_t>(ib.Get())};IndexOffset=indexOffset;
+    ID3D11RenderTargetView*targets[MAX_RENDER_TARGETS]={};Microsoft::WRL::ComPtr<ID3D11DepthStencilView>dsv;
+    ctx->OMGetRenderTargets(MAX_RENDER_TARGETS,targets,&dsv);
+    DepthTarget={reinterpret_cast<uintptr_t>(dsv.Get())};
+    for(UINT i=0;i<MAX_RENDER_TARGETS;++i)if(targets[i]){
+        RenderTargetCount=i+1;RenderTargets[i]={reinterpret_cast<uintptr_t>(targets[i])};targets[i]->Release();
+    }
+    ID3D11ShaderResourceView *views[MAX_SHADER_RESOURCES]{};
+    ctx->PSGetShaderResources(0, MAX_SHADER_RESOURCES, views);
+    for (UINT i = 0; i < MAX_SHADER_RESOURCES; ++i)
+        if (views[i])
+        {
+            PixelResources[i] = {reinterpret_cast<uintptr_t>(views[i])};
+            views[i]->Release();
+        }
+
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext1> ctx1;
+    ctx->QueryInterface(IID_PPV_ARGS(&ctx1));
+    for (bool vertex : {true, false})
+    {
+        ID3D11Buffer *buffers[MAX_CONSTANT_BUFFERS]{};
+        UINT first[MAX_CONSTANT_BUFFERS]{}, count[MAX_CONSTANT_BUFFERS]{};
+        if (ctx1)
+        {
+            if (vertex) ctx1->VSGetConstantBuffers1(0, MAX_CONSTANT_BUFFERS, buffers, first, count);
+            else ctx1->PSGetConstantBuffers1(0, MAX_CONSTANT_BUFFERS, buffers, first, count);
+        }
+        else
+        {
+            if (vertex) ctx->VSGetConstantBuffers(0, MAX_CONSTANT_BUFFERS, buffers);
+            else ctx->PSGetConstantBuffers(0, MAX_CONSTANT_BUFFERS, buffers);
+        }
+        auto *ranges = vertex ? VertexConstants : PixelConstants;
+        for (UINT i = 0; i < MAX_CONSTANT_BUFFERS; ++i)
+            if (buffers[i])
+            {
+                // D3D11.1 reports 16-byte constants. ReShade uses byte ranges.
+                ranges[i] = {{reinterpret_cast<uintptr_t>(buffers[i])}, uint64_t(first[i]) * 16,
+                    ctx1 ? uint64_t(count[i]) * 16 : UINT64_MAX};
+                buffers[i]->Release();
+            }
+    }
+}
+
 // One boundary snapshot on re-enable, so a still-bound native shader is not
 // missed just because it was created/bound while scene tracking was idle.
 // COM ownership stays with the context; only compared handle values are saved.
 static void RefreshBindings(ID3D11DeviceContext *ctx)
 {
-    ClearBindings();
+    if (State == Phase::Capturing)
+        RefreshCaptureBindings(ctx);
     Microsoft::WRL::ComPtr<ID3D11VertexShader>vs;
     Microsoft::WRL::ComPtr<ID3D11PixelShader>ps;
     Microsoft::WRL::ComPtr<ID3D11BlendState>blend;
@@ -139,19 +199,8 @@ static void RefreshBindings(ID3D11DeviceContext *ctx)
         std::lock_guard guard(ClassLock);
         VertexClass=FindClass(VertexShader);PixelClass=FindClass(PixelShader);BlendClass=FindClass(BlendState);
     }
-    Microsoft::WRL::ComPtr<ID3D11Buffer>vb,ib;UINT stride=0,vertexOffset=0,indexOffset=0;DXGI_FORMAT format{};
-    ctx->IAGetVertexBuffers(0,1,&vb,&stride,&vertexOffset);ctx->IAGetIndexBuffer(&ib,&format,&indexOffset);
-    VertexBuffer={reinterpret_cast<uintptr_t>(vb.Get())};VertexStride=stride;VertexOffset=vertexOffset;
-    IndexBuffer={reinterpret_cast<uintptr_t>(ib.Get())};IndexOffset=indexOffset;
-    ID3D11RenderTargetView*targets[MAX_RENDER_TARGETS]={};Microsoft::WRL::ComPtr<ID3D11DepthStencilView>dsv;
-    ctx->OMGetRenderTargets(MAX_RENDER_TARGETS,targets,&dsv);
-    DepthTarget={reinterpret_cast<uintptr_t>(dsv.Get())};
-    for(UINT i=0;i<MAX_RENDER_TARGETS;++i)if(targets[i]){
-        RenderTargetCount=i+1;RenderTargets[i]={reinterpret_cast<uintptr_t>(targets[i])};targets[i]->Release();
-    }
 }
 
-static std::atomic<Phase> State = Phase::Idle;
 static std::filesystem::path Folder;
 static FILE *Log;
 static uint32_t DrawIndex;
@@ -853,6 +902,14 @@ static void OnBindRenderTargets(command_list *cmd, uint32_t count, const resourc
     fprintf(Log, " depth=%s\n", DescribeView(dev, DepthTarget).c_str());
 }
 
+// Keep this callback ahead of lightbuffer's target-change processing. Re-registering
+// it at capture time would take the after-lights snapshot after the next effect.
+static void TrackCaptureTargets(command_list *cmd, uint32_t count, const resource_view *rtvs, resource_view dsv)
+{
+    if (State == Phase::Capturing)
+        tq_world::WorkGuard<&OnBindRenderTargets>::Call(cmd, count, rtvs, dsv);
+}
+
 static void OnPushDescriptors(command_list *, shader_stage stages, pipeline_layout, uint32_t, const descriptor_table_update &update)
 {
     const bool vertex = (stages & shader_stage::vertex) != 0;
@@ -984,6 +1041,9 @@ static void WriteShaderLayout(FILE *file, const Shader &shader)
 // OnDraw and OnDrawIndexed ahead of their own work instead, which a hook registered now would follow
 static void RegisterCaptureHooks()
 {
+    reshade::register_event<reshade::addon_event::push_descriptors>(&tq_world::WorkGuard<&OnPushDescriptors>::Call);
+    reshade::register_event<reshade::addon_event::bind_vertex_buffers>(&tq_world::WorkGuard<&OnBindVertexBuffers>::Call);
+    reshade::register_event<reshade::addon_event::bind_index_buffer>(&tq_world::WorkGuard<&OnBindIndexBuffer>::Call);
     reshade::register_event<reshade::addon_event::map_buffer_region>(&tq_world::WorkGuard<&OnMapBuffer>::Call);
     reshade::register_event<reshade::addon_event::update_buffer_region>(&tq_world::WorkGuard<&OnUpdateBuffer>::Call);
     reshade::register_event<reshade::addon_event::draw_or_dispatch_indirect>(&tq_world::WorkGuard<&OnDrawIndirect>::Call);
@@ -993,6 +1053,9 @@ static void RegisterCaptureHooks()
 
 static void UnregisterCaptureHooks()
 {
+    reshade::unregister_event<reshade::addon_event::push_descriptors>(&tq_world::WorkGuard<&OnPushDescriptors>::Call);
+    reshade::unregister_event<reshade::addon_event::bind_vertex_buffers>(&tq_world::WorkGuard<&OnBindVertexBuffers>::Call);
+    reshade::unregister_event<reshade::addon_event::bind_index_buffer>(&tq_world::WorkGuard<&OnBindIndexBuffer>::Call);
     reshade::unregister_event<reshade::addon_event::map_buffer_region>(&tq_world::WorkGuard<&OnMapBuffer>::Call);
     reshade::unregister_event<reshade::addon_event::update_buffer_region>(&tq_world::WorkGuard<&OnUpdateBuffer>::Call);
     reshade::unregister_event<reshade::addon_event::draw_or_dispatch_indirect>(&tq_world::WorkGuard<&OnDrawIndirect>::Call);
@@ -1000,7 +1063,7 @@ static void UnregisterCaptureHooks()
     reshade::unregister_event<reshade::addon_event::clear_depth_stencil_view>(&tq_world::WorkGuard<&OnClearDepth>::Call);
 }
 
-static void Begin()
+static void Begin(ID3D11DeviceContext *ctx)
 {
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -1029,6 +1092,7 @@ static void Begin()
     PendingTarget = 0;
     Probes.clear();
     State = Phase::Capturing;
+    RefreshBindings(ctx);
     RegisterCaptureHooks();
 }
 
@@ -1044,6 +1108,7 @@ static void End(command_queue *queue)
     ProbeCentre(ctx, DrawIndex + 1);
     State = Phase::Idle;
     UnregisterCaptureHooks();
+    ClearCaptureBindings();
     fclose(Log);
     Log = nullptr;
 
@@ -1093,7 +1158,7 @@ static void OnPresent(command_queue *queue, swapchain *, const rect *, const rec
     if (State == Phase::Capturing)
         End(queue);
     else if (State == Phase::Requested)
-        Begin();
+        Begin(reinterpret_cast<ID3D11DeviceContext *>(queue->get_immediate_command_list()->get_native()));
 }
 
 static void Request()
@@ -1117,10 +1182,7 @@ static void Register()
 {
     reshade::register_event<reshade::addon_event::init_pipeline>(&tq_world::Guard<&OnInitPipeline>::Call);
     reshade::register_event<reshade::addon_event::destroy_pipeline>(&tq_world::Guard<&OnDestroyPipeline>::Call);
-    reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(&tq_world::WorkGuard<&OnBindRenderTargets>::Call);
-    reshade::register_event<reshade::addon_event::push_descriptors>(&tq_world::WorkGuard<&OnPushDescriptors>::Call);
-    reshade::register_event<reshade::addon_event::bind_vertex_buffers>(&tq_world::WorkGuard<&OnBindVertexBuffers>::Call);
-    reshade::register_event<reshade::addon_event::bind_index_buffer>(&tq_world::WorkGuard<&OnBindIndexBuffer>::Call);
+    reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(&TrackCaptureTargets);
     reshade::register_event<reshade::addon_event::present>(&tq_world::Guard<&OnPresent>::Call);
 }
 }

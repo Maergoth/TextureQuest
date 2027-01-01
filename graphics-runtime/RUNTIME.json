@@ -8,8 +8,8 @@
   "files": [
     {
       "name": "TextureQuest.addon64",
-      "bytes": 497152,
-      "sha256": "1bfcc07db02d83aa742025c3853fbd6e65f27a4244433225119423855a08fd88"
+      "bytes": 497664,
+      "sha256": "d0cfc459be779f43aebe382798450f4ba49885b6d6a2603d9ad603d0fd9b304a"
     },
     {
       "name": "ReShade64.dll",
@@ -335,8 +335,8 @@
     "files": [
       {
         "name": "renderer/EQ2Graphics.addon64",
-        "bytes": 1324032,
-        "sha256": "a1f4b72cd2083b4dc8a76d599214cbb827055681276ab717441703ba7e65f51b"
+        "bytes": 1330688,
+        "sha256": "d9a80987db5d76e7cb586dfcba00e61524f4f766c7217675cd460aab1a638403"
       }
     ]
   }

@@ -17,15 +17,14 @@ into EQ2's world passes before the HUD. Textures remain required.
 ## Quality presets
 
 The installer and in-game panel consume the same versioned preset definition.
-**Low** is the new-install default. An update keeps saved/custom values until you
-explicitly choose a preset. Presets own performance features and capacities;
+**Low** is the new-install default. Updating an exact match for the previous stock Low also selects the new Low. Custom settings are kept. Presets own performance features and capacities;
 manual changes to those controls show **Custom** when none matches. Brightness,
 radius, softness, colour and other appearance preferences are independent and
 survive preset selection. Changing those does not change the preset label.
 
 | Preset | Hardware starting point | Shared shadow maps | Emissive lights | Particle lights | Particle character shadows | Anti-aliasing |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| Low | RTX 2060 | 64 | Off | Off | Off | None |
+| Low | Textures only | Off | Off | Off | Off | None |
 | Medium | RTX 3070 | 128 | 128 | Off | Off | Spatial |
 | High | RTX 4080 | 256 | 256 | 64 | 64 | Spatial |
 | Max | RTX 5090 | 512 | 512 | 128 | 128 | Temporal |
@@ -43,38 +42,28 @@ another mode at any time. Applying a preset also selects its AA mode.
 
 | Feature | Low | Medium | High | Max |
 | --- | --- | --- | --- | --- |
-| Anisotropic filtering | 16x | 16x | 16x | 16x |
-| Ambient occlusion | On | On | On | On |
-| Point-light shadows | On | On | On | On |
+| Anisotropic filtering | Native | 16x | 16x | 16x |
+| Ambient occlusion | Off | On | On | On |
+| Point-light shadows | Off | On | On | On |
 | Character shadows | Off | On | On | On |
 | Particle emission | Off | Off | On | On |
 | Object emission | Off | On | On | On |
 | Surface-light smoothing | Off | Off | On | On |
 | Sun lighting / shadow softening | Off | Off | On | On |
 | Rebuild lamp lighting / corrective sun direction | Preserve | Preserve | Preserve | Preserve |
-| Smooth interface text | Preserve | Preserve | Preserve | Preserve |
+| Smooth interface text | Off | Preserve | Preserve | Preserve |
 
-These tiers are engineering starting points, not benchmarked FPS guarantees. Pixel
-resolution, crowds, the CPU, multiple clients and other ReShade effects change the
-cost. Low disables both character shadows and emissive lighting. Medium enables
-character shadows and object lighting, but particle lights remain off. This stops
-particle capture, reduction, readback, particle maps and particle/character maps;
-lower light counts alone do not stop the upstream sampling work. High enables
-the same preset-controlled features as Max with exactly half its four budgets.
-Max opens the full supported budgets; it does not inflate artistic intensity or
-radius. Higher limits can be expensive in dense scenes even on the named GPU.
-All four budgets halve at each lower tier: shared maps 512/256/128/64, emissive
-lights 512/256/128/64, particle lights 128/64/32/16, and particle character shadows
-128/64/32/16. Limits for disabled features are dormant, not active lights or maps.
-Particle emission is removed before character shadows because it removes the
-entire particle workload and its interaction with characters. Available captures
-do not isolate those features well enough to establish a universal cost ranking.
+**Low** leaves texture and material map replacements active. It runs no TextureQuest
+lighting, shadow, surface colour, filtering or scene AA effects. Picking Low pauses
+interface smoothing and surface saturation. Choosing a higher preset restores
+the saved values. Separate frame generation and neural rendering controls are unchanged.
 
-All tiers preserve the current light brightness/radius and shadow-strength/softness
-tuning. They also preserve AO amounts, surface saturation, ambient contribution,
-painted-emission balance and compatibility overrides. Fresh profiles receive
-separate appearance defaults; presets never reapply those defaults. Sun softening
-has a preset-owned enable state while its remembered magnitude stays independent.
+**Medium** adds object lighting and nearby moving shadows. It skips particle
+measurement and readback, particle shadows and sun processing. **High** adds
+these effects, smooths surface lighting and increases the moving shadow resolution.
+**Max** doubles High's lighting limits, increases moving shadow resolution again
+and uses temporal AA. The tiers preserve brightness, radius, shadow strength and
+softness preferences. Sun softening remembers its magnitude when disabled.
 
 Particle strength 1× equals 0.5× in 1.13.21 (2.5× in the original units). Saved
 brightness migrates without changing its output; zero remains zero. The current
@@ -95,10 +84,17 @@ The shared shadow-map pool includes native and inferred lights; native lamps tak
 priority. An emissive light is eligible only while a suitable shared slot exists.
 Consequently the displayed capacities are ceilings, not guaranteed simultaneous
 counts. Particle moving shadows additionally consume their own pool.
-Lower presets reduce per-frame lighting and shadow work, but the current renderer
-reserves roughly 1 GiB of base shadow textures regardless of tier, before particle
-shadow allocations. Reducing these count limits does not proportionally reduce
-VRAM use.
+| Preset | Moving shadow face | Static and moving point-light maps per client |
+| --- | ---: | ---: |
+| Low | Off | 0 MiB |
+| Medium | 512 px | 864 MiB |
+| High | 768 px | 1,176 MiB |
+| Max | 1,024 px | 1,344–1,728 MiB |
+
+These are the main point-light maps alone. Max allocates the last 384 MiB only
+when needed. The game, textures, screen buffers, particle shadows and other effects
+use additional memory. When memory is tight, the renderer can keep a smaller pool.
+A lower shared light budget also lowers moving shadow resolution in Custom mode.
 
 Frame Gen and Neural Rendering are independent. They start off on a new install;
 applying any lighting preset leaves their current choices unchanged. Presets also
@@ -172,9 +168,8 @@ provider retains the later F10/menu fix; EQ2's own F10 UI toggle remains.
 without losing choices. Original bypasses processing; submitted GPU work finishes
 normally. Model allocations may remain in memory.
 
-Uncheck Point-light shadows, Ambient occlusion and Sun lighting to stop world
-lighting/depth work. Filtering and textures are independent. Other ReShade effects
-or add-ons may still require depth. Some hook overhead remains.
+Choose Low for texture and map replacements alone. Other ReShade effects and
+add-ons may still require depth. Some hook overhead remains.
 
 The normal updater preserves portable data and unchanged texture preparation.
 The [changelog](../CHANGELOG.md) is bundled in **What's new**. Developer preset

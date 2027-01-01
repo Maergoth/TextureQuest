@@ -127,7 +127,8 @@ float FindLitIn(TextureCubeArray<float> maps, float3 worldPosition, float3 norma
     // the draw binds the array of its light's map size, so the cube is the slot's place in that array
     float layer = slot < MIDDLE_START ? slot : slot < FAR_START ? slot - MIDDLE_START
         : slot < EXTRA_START ? slot - FAR_START : slot - EXTRA_START;
-    float faceSize = slot < MIDDLE_START ? Params.y : slot < FAR_START ? MIDDLE_FACE_SIZE : FAR_FACE_SIZE;
+    float nearSize = Moving[(int)slot].x > 0 ? min(Params.y, Softness.z) : Softness.z;
+    float faceSize = slot < MIDDLE_START ? nearSize : slot < FAR_START ? MIDDLE_FACE_SIZE : FAR_FACE_SIZE;
     float texel = 2 * lightDistance / faceSize;
     worldPosition += (facing < 0 ? -normal : normal) * texel * (1 + 2 * (1 - abs(facing)));
     float3 toPixel = worldPosition - lightPosition;
@@ -2520,12 +2521,12 @@ static void OnPresent(command_queue *queue, swapchain *chain, const rect *, cons
     shadowmaps::EndCpuFrame();
     if (capture::State == capture::Phase::Capturing)
         WriteState();
-    BeginMaterialFrame();
     if(!tq_world::Work.Tracking())return;
     const resource_desc screen = queue->get_device()->get_resource_desc(chain->get_current_back_buffer());
     shadowmaps::ScreenWidth = screen.texture.width;
     shadowmaps::ScreenHeight = screen.texture.height;
     if(!tq_world::Work.Point())return;
+    BeginMaterialFrame();
     FrameLamps.clear();
     KeptDraws.clear();
     RememberedFrame = 0;
@@ -3589,6 +3590,7 @@ static tq_world::WorldSelection SelectedWorldFeatures()
 // already-created native shaders must still be recognised after re-enabling.
 static void SuspendPointScene()
 {
+    ResetMaterialNormals();
     projected_shadows::Reset();
     particle_emission::Reset(true);
     glow::Reset();shadowmaps::Reset();

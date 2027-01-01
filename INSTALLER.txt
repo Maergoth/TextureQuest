@@ -26,24 +26,20 @@ Textures are required. Graphical Effects / DLSS includes lighting, shadows,
 ambient occlusion, filtering, optional frame generation and neural rendering on
 supported hardware. Upscaling and Reflex driver mode have been removed.
 
-Quality presets are available in this installer and in the in-game panel:
-- Low: RTX 2060 starting point; 64 shadow slots, 32 emissive lights, 16 particle
-  lights and 8 particle character shadows. Object emission and sun effects off.
-- Medium: RTX 3070 starting point; 128 / 96 / 32 / 24. Adds object emission.
-- High: RTX 4080 starting point; 256 / 256 / 64 / 64. Adds surface-light smoothing
-  and sun processing.
-- Max: RTX 5090 starting point; 512 / 512 / 128 / 128, full supported capacities.
-All presets enable 16x anisotropic filtering, AO, point/character shadows and
-particle emission. Presets preserve light strength/radius and shadow softness.
-These are starting budgets, not measured FPS guarantees. A busy scene or higher
-resolution can need a lower tier. Custom shows when manual settings differ.
+Choose a quality preset in the installer or under Home > TextureQuest.
+- Low is the default. It keeps texture and material replacements with native EQ2
+  lighting, shadows and filtering. TextureQuest scene anti-aliasing is off.
+- Medium adds spatial AA, 16x filtering, ambient occlusion, object lights,
+  128 shared light slots and 512-pixel moving shadow faces.
+- High adds sun and particle lighting, 256 shared slots, 64 particle shadow
+  slots and 768-pixel moving shadow faces.
+- Max adds temporal AA, 512 shared slots, 128 particle shadow slots and
+  1024-pixel moving shadow faces when memory permits.
 
-Selecting a preset applies performance features and capacities. Brightness,
-radius, shadow softness/strength, colour and other appearance settings survive.
-Particle strength 1x equals the former 5x; saved values migrate without changing
-their brightness. Frame Gen and Neural Rendering remain independent and start
-off. Smooth text, rebuilt lamps and corrective sun direction start off on fresh
-profiles; presets preserve their existing choices.
+Try a lower tier for crowded areas, higher resolutions or multiple clients.
+Manual changes can show Custom. Low pauses surface colour and interface smoothing.
+Other presets restore these preferences. Frame Gen and Neural Rendering are
+independent and start off.
 
 Frame Gen offers 2x / 3x / 4x where supported. Neural Rendering is under Advanced.
 Motion is estimated; more processing costs GPU time. A game cap near 60 FPS can

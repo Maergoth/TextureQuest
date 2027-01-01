@@ -15,8 +15,8 @@
   "revision": "TextureQuest 1.13.34",
   "integration_base_commit": "6638e8d678aa58e0b0797a5b7e4b5d1d01234889",
   "native_release_asset": {
-    "bytes": 1324032,
-    "sha256": "a1f4b72cd2083b4dc8a76d599214cbb827055681276ab717441703ba7e65f51b"
+    "bytes": 1330688,
+    "sha256": "d9a80987db5d76e7cb586dfcba00e61524f4f766c7217675cd460aab1a638403"
   },
   "compile_targets": [
     "addon.cpp"
@@ -39,7 +39,7 @@
       "sha256": "63f493efa879b5d0ea2a5a45e00331da5ccfcad3a475a8206b9e3f66cf3faa0f"
     }
   },
-  "qualification": "Selectable scene AA, current-frame AO, sun and moving shadow stability, retained lighting, emissive fast path and sparse background diagnostics. WARP and hardware scene, shader, motion, fallback and integration tests. No live-zone guarantee.",
+  "qualification": "Texture-only Low, 512/768/1024 moving shadows, batched clears, selectable scene AA, current-frame AO, sun and moving shadow stability, retained lighting, emissive fast path and sparse background diagnostics. WARP and hardware scene, shader, motion, fallback and integration tests. No live-zone guarantee.",
   "build_validation": {
     "strict_w4_wx": true,
     "warnings": 0,
@@ -49,13 +49,13 @@
   "files": [
     {
       "name": "addon.cpp",
-      "bytes": 30793,
-      "sha256": "ea957bfdf61b837ad15b31a204af818af689b5f7b1640722da343d154842c653"
+      "bytes": 32162,
+      "sha256": "436cf0c2960afa0735df7a6781c3eef48f812827f9f0c6f61f2ed3dd58a6f4d6"
     },
     {
       "name": "capture.hpp",
-      "bytes": 45637,
-      "sha256": "ca68411b8817d4f45cf92fea430d1ae3e3710f5e2beec5893b5e4cf21b22a003"
+      "bytes": 48469,
+      "sha256": "64c699c9ce0b62783e1e56e4849775e6f519fbbf8d03cc5dd521e8d1ddc9108e"
     },
     {
       "name": "deps/imgui/imconfig.h",
@@ -249,8 +249,8 @@
     },
     {
       "name": "quality_presets.hpp",
-      "bytes": 4012,
-      "sha256": "38438103aed2a3eee9913eea0ee3e31696e1227c820c9672777eea7d282e5ba0"
+      "bytes": 4023,
+      "sha256": "6252682c8f03c8cede1f43702b24e20ff256eaff31f76c1cfeb7e6a284cba4a1"
     },
     {
       "name": "scene_aa.hpp",
@@ -269,13 +269,13 @@
     },
     {
       "name": "shadow_maps.hpp",
-      "bytes": 186455,
-      "sha256": "3721efb8de6568075397f75332e70691dea2828581b7b691cd32466b9461810a"
+      "bytes": 191378,
+      "sha256": "76056840c65b9e53a71411a5312cfc84dea8def1e6120ddedc5845defd69c04d"
     },
     {
       "name": "shadows.hpp",
-      "bytes": 190644,
-      "sha256": "8034159e6e1fbb53ea93fe03e6099edf773e6fae5e00e86c3b3bcd33d940d24b"
+      "bytes": 190761,
+      "sha256": "a2d8438f6b8a3e25ddcb9ae71065576c3aa90cbf92aa0a0b7b6d959522af601f"
     },
     {
       "name": "sun_direction_policy.hpp",

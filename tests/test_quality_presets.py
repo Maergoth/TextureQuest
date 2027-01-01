@@ -45,9 +45,9 @@ class QualitySettings(unittest.TestCase):
         for name in ('ShadowedLights', 'EmissiveLightLimit', 'ParticleLightLimit', 'ParticleShadowLimit'):
             counts = [int(row[key(name)]) for row in tiers]
             self.assertTrue(all(a * 2 == b for a, b in zip(counts, counts[1:])), name)
-        for row in tiers:
+        for index, row in enumerate(tiers):
             for name in ('AnisotropicFiltering', 'PointLightShadows', 'AmbientOcclusion'):
-                self.assertEqual(row[key(name)], '1')
+                self.assertEqual(row[key(name)], '1' if index else '0')
             self.assertEqual(row[key('Anisotropy')], '16')
             self.assertFalse(any('Strength' in name or 'Radius' in name for _, name in row))
         high_flags = {setting: value for setting, value in tiers[2].items()
@@ -60,6 +60,33 @@ class QualitySettings(unittest.TestCase):
         self.assertEqual(quality.detect(lowered), 'Low')
         self.assertIn(b'CharacterShadows=0', lowered)
         self.assertIn(b'EmissiveParticles=0', lowered)
+        for name in ('SmoothInterfaceText', 'SurfaceSaturation', 'SceneAA', 'SunSoftness',
+                     'SunLighting', 'AmbientOcclusion', 'AnisotropicFiltering', 'PointLightShadows',
+                     'EmissiveLights', 'EmissiveObjects', 'SmoothEmissiveLighting'):
+            self.assertIn((name + '=0').encode(), lowered)
+
+    def test_low_temporarily_pauses_ui_and_surface_without_rewriting_independent_features(self):
+        independent = b'[Standalone.DLSSNR]\nFrameGeneration=1\nNeuralRendering=0\nManagedSrEnabled=1\n'
+        original = independent + b'[EQ2Graphics]\nSurfaceSaturation = 33.25 ; keep\nSmoothInterfaceText=1\n'
+        low = quality.apply(original, 'Low')
+        self.assertEqual(quality.detect(low), 'Low')
+        self.assertIn(independent, low)
+        self.assertIn(b'SurfaceSaturation = 0.0 ; keep', low)
+        self.assertIn(b'TextureQuestLowSurfaceSaturation=33.25', low)
+        self.assertIn(b'TextureQuestLowSmoothInterfaceText=1', low)
+        self.assertEqual(quality.apply(low, 'Low'), low)
+        for name in quality.NAMES[1:]:
+            raised = quality.apply(low, name)
+            self.assertIn(independent, raised)
+            self.assertIn(b'SurfaceSaturation = 33.25 ; keep', raised)
+            self.assertIn(b'\nSmoothInterfaceText=1\n', raised)
+            self.assertIn(b'TextureQuestLowSurfaceSaturation=0', raised)
+            self.assertIn(b'TextureQuestLowSmoothInterfaceText=0', raised)
+            self.assertEqual(quality.detect(raised), name)
+            self.assertEqual(quality.apply(raised, name), raised)
+        manual = low.replace(b'SurfaceSaturation = 0.0', b'SurfaceSaturation = 18')
+        self.assertEqual(quality.detect(manual), quality.CUSTOM)
+        self.assertIn(b'SurfaceSaturation = 18 ; keep', quality.apply(manual, 'Medium'))
 
     def test_aa_upgrade_follows_tier_and_manual_override_survives_refresh(self):
         for name in quality.NAMES:
@@ -84,7 +111,7 @@ class QualitySettings(unittest.TestCase):
     def test_fresh_defaults_match_low_old_v2_leases_still_restore_and_custom_stays(self):
         fresh, lease = dlss.prepare_dlss_config(b'', profile='graphics-world-defaults')
         self.assertEqual(quality.detect(fresh), 'Low')
-        self.assertTrue(lease['schema'].endswith('-v8'))
+        self.assertTrue(lease['schema'].endswith('-v9'))
         custom = quality.apply(b'', 'Max').replace(b'Anisotropy=16', b'Anisotropy=4')
         refreshed, _ = dlss.prepare_dlss_config(custom, profile='graphics-world-defaults')
         self.assertIn(b'Anisotropy=4', refreshed)

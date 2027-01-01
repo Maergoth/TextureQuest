@@ -331,16 +331,22 @@ public:
     template<class Handle, class Bind>
     bool Resolve(uintptr_t owner, bool original, const Handle* input, uint32_t count, Bind bind) {
         if (original || !count || !input || count > 128) return false;
+        // Clearing SRVs is frequent between render passes. No cleared slot needs a lookup or a
+        // reference. Preserve leading and trailing nulls if we actually replace something.
+        uint32_t first = 0, last = count;
+        while (first < count && !input[first].handle) ++first;
+        if (first == count) return false;
+        while (!input[last - 1].handle) --last;
         Handle output[128];
         ID3D11ShaderResourceView* pins[128];
         unsigned used = 0;
         {
             std::lock_guard lock(Lock);
-            for (uint32_t i = 0; i < count; ++i) {
-                output[i] = input[i];
+            for (uint32_t i = first; i < last; ++i) {
                 if (!input[i].handle) continue;
                 const auto it = Views.find(input[i].handle);
                 if (it == Views.end() || !it->second.Replacement || it->second.Job->Owner != owner) continue;
+                if (!used) std::copy_n(input, count, output);
                 auto* view = it->second.Replacement.Get();
                 view->AddRef();
                 pins[used++] = view;

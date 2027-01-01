@@ -89,8 +89,18 @@ int wmain(int argc, wchar_t** argv) {
     desc.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;desc.Texture2D.MipLevels=UINT_MAX;
     constexpr uintptr_t owner=42;
     const Handle handles[]={{0},{7},{0},{64}};
+    const Handle cleared[128]{};
+    Check(!stream.Resolve(owner,false,cleared,128,[](Handle*){Check(false,"null SRVs invoked binder");}),
+          "null SRV range must bypass lookup");
     bool observed=false;
     auto checkView=[&](bool original,uintptr_t device) {
+        const Handle padded[128]={{0},{7},{0},{64},{7}};
+        bool wide=stream.Resolve(device,original,padded,128,[&](Handle* views) {
+            Check(views[1].handle && views[1].handle!=7 && views[1].handle==views[4].handle,
+                  "repeat binding lost");
+            for(unsigned i=0;i<128;++i)
+                if(i!=1&&i!=4)Check(views[i].handle==padded[i].handle,"trailing slots changed");
+        });
         observed=false;
         bool ok=stream.Resolve(device,original,handles,4,[&](Handle* views) {
             Check(!views[0].handle && views[1].handle!=7 && !views[2].handle && views[3].handle==64,
@@ -98,6 +108,7 @@ int wmain(int argc, wchar_t** argv) {
             observed=true;
         });
         Check(ok==observed,"callback");
+        Check(wide==ok,"wide binding mismatch");
         return ok;
     };
     auto finish=[&] {

@@ -2,8 +2,8 @@
   "revision": "TextureQuest 1.13.34",
   "integration_base_commit": "6638e8d678aa58e0b0797a5b7e4b5d1d01234889",
   "native_release_asset": {
-    "bytes": 497152,
-    "sha256": "1bfcc07db02d83aa742025c3853fbd6e65f27a4244433225119423855a08fd88"
+    "bytes": 497664,
+    "sha256": "d0cfc459be779f43aebe382798450f4ba49885b6d6a2603d9ad603d0fd9b304a"
   },
   "compile_targets": [
     "addon.cpp",
@@ -41,8 +41,8 @@
   "actual_compiled_files": [
     {
       "name": "addon.cpp",
-      "bytes": 43636,
-      "sha256": "79731b58bd814d50fb34285ba1df9f3c91a609381a4579ebe8a72619a33586ce"
+      "bytes": 44203,
+      "sha256": "422c2a78ffaa0386012255eb01d0b495245bed5b0134e45bc14c47d9bb872779"
     },
     {
       "name": "aio_controller.hpp",
@@ -246,8 +246,8 @@
     },
     {
       "name": "texture_stream.hpp",
-      "bytes": 15475,
-      "sha256": "ea1f012bc54bd5a47d379c2e3034a369fe10a43309f3d2209b8388530fb24f9b"
+      "bytes": 15891,
+      "sha256": "cde4a275912be78fad866162ff1144c0837b7b3e3a4c2a384d1ae924080b3fcc"
     },
     {
       "name": "texturequest_aio_api.h",

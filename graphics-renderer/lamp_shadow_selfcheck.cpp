@@ -78,6 +78,98 @@ void main(uint3 id : SV_DispatchThreadID)
     ctx->Unmap(read.Get(),0);
 }
 
+// Exercise actual allocations, retained static depth and transitions on a hardware device.
+// The software path tests one moving pool at a time to avoid a multi-GiB host allocation.
+void CheckPools(ID3D11Device *device, ID3D11DeviceContext *ctx)
+{
+    using namespace shadowmaps;
+    const auto bytes=[](ID3D11Texture2D *texture) -> uint64_t {
+        if (!texture) return 0;
+        D3D11_TEXTURE2D_DESC desc{};
+        texture->GetDesc(&desc);
+        Require(desc.Format==DXGI_FORMAT_R32_TYPELESS && desc.MipLevels==1,"D32 pool");
+        return uint64_t(desc.Width)*desc.Height*desc.ArraySize*4;
+    };
+    const auto check=[&](int capacity, UINT size, uint64_t expectedMiB) {
+        uint64_t total = bytes(MovingTexture.Get());
+        for (const auto &texture:CubeTextures) total+=bytes(texture.Get());
+        Require(total==expectedMiB*1024*1024 && MOVING_FACE_SIZE==size,"tier memory");
+        for (int i=0;i<MAX_LIGHTS*6;++i)
+            Require(bool(FaceViews[i])==(i<capacity*6),"static slice bounds");
+        if (InstancedCasterShader)
+        {
+            ComPtr<ID3D11Resource> layered;
+            MovingArrayView->GetResource(&layered);
+            Require(layered.Get()==MovingTexture.Get(),"instancing bound to current array");
+        }
+        printf("Point shadows: %d static slots, moving %u, %llu MiB\n",capacity,size,
+            static_cast<unsigned long long>(expectedMiB));
+    };
+    const auto checkOff=[&]() {
+        Require(!MovingTexture && !MovingView && !MovingArrayView && !shadowmaps::DrawState && !RequestedMovingSize,"moving released");
+        for (const auto &v:MovingFaceViews) Require(!v,"moving face released");
+        for (const auto &v:FaceViews) Require(!v,"static face released");
+        for (const auto &v:CubeTextures) Require(!v,"static texture released");
+        for (const auto &v:CubeViews) Require(!v,"static view released");
+        for (const auto &bank:particle_moving::Pool) Require(!bank.texture && !bank.view,"particle bank released");
+    };
+    Reset();
+    LightLimit=128;
+    Require(CreateObjects(device),"medium startup");
+    check(128,512,864);
+    Require(SupportedLightCount(512)==128,"failed growth cap");
+    constexpr int slot=96;
+    SlotLights[slot]=10;
+    Lights[10].BuiltFrame=123;
+    Lights[10].Slot=slot;
+    const int slice=(slot-SIZE_STARTS[FAR_POOL])*6+4;
+    ctx->ClearDepthStencilView(FaceViews[slot*6+4].Get(),D3D11_CLEAR_DEPTH,.375f,0);
+    const auto retained=[&]() {
+        D3D11_TEXTURE2D_DESC td{};
+        CubeTextures[FAR_POOL]->GetDesc(&td);
+        td.ArraySize=1;
+        td.BindFlags=td.MiscFlags=0;
+        td.Usage=D3D11_USAGE_STAGING;
+        td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> staging;
+        Require(SUCCEEDED(device->CreateTexture2D(&td,nullptr,&staging)),"depth staging");
+        ctx->CopySubresourceRegion(staging.Get(),0,0,0,0,CubeTextures[FAR_POOL].Get(),slice,nullptr);
+        D3D11_MAPPED_SUBRESOURCE data{};
+        Require(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&data)),"static readback");
+        Require(*static_cast<float *>(data.pData)==.375f && Lights[10].BuiltFrame==123,"retained depth");
+        ctx->Unmap(staging.Get(),0);
+    };
+    UpdateShadowBudget(device,ctx,256);
+    check(256,768,1176);
+    retained();
+    UpdateShadowBudget(device,ctx,512);
+    check(256,1024,1344);
+    ExtraAllocationFailed=true;
+    Require(SupportedLightCount(512)==256,"unavailable extra cap");
+    ExtraAllocationFailed=false;
+    Require(ResizeStaticPool(device,ctx,EXTRA_POOL,MAX_LIGHTS),"extra slots");
+    check(512,1024,1728);
+    SlotLights[260]=11;
+    Lights[11].Slot=260;
+    SlotLights[207]=12;
+    Lights[12].Slot=207;
+    UpdateShadowBudget(device,ctx,128);
+    check(128,512,864);
+    retained();
+    Require(Lights[11].Slot<0 && Lights[12].Slot<0,"retired slots");
+    UpdateShadowBudget(device,ctx,512);
+    Require(ResizeStaticPool(device,ctx,EXTRA_POOL,MAX_LIGHTS),"restore extra");
+    Require(particle_moving::EnsureBank(device,0),"particle bank");
+    shadows::SuspendPointScene();
+    checkOff();
+    LightLimit=256;
+    Require(CreateObjects(device),"restart after Low");
+    check(256,768,1176);
+    shadows::SuspendPointScene();
+    checkOff();
+    printf("PASS live transitions, retained D32, Max -> Low -> High -> Low\n");
+}
+
 void Test(bool hardware)
 {
     using namespace shadowmaps;
@@ -101,7 +193,7 @@ void Test(bool hardware)
     Require(SUCCEEDED(D3D11CreateDevice(nullptr,hardware ? D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_WARP,
         nullptr,0,nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx)),"D3D11 device");
     printf("Adapter %s\n",hardware ? "hardware" : "WARP");
-    for (UINT size : { PREFERRED_MOVING_FACE_SIZE,FALLBACK_MOVING_FACE_SIZE })
+    for (UINT size : { PREFERRED_MOVING_FACE_SIZE,HIGH_MOVING_FACE_SIZE,FALLBACK_MOVING_FACE_SIZE })
     {
         Require(CreateMovingArray(dev.Get(),size),"moving array");
         D3D11_TEXTURE2D_DESC desc{};
@@ -118,6 +210,7 @@ void Test(bool hardware)
         Require(!CreateMovingArray(dev.Get(),0) && MovingTexture.Get()==previous && MOVING_FACE_SIZE==size,"failed allocation");
         printf("Verified %u x %u x 96 faces and failed allocation\n",size,size);
     }
+    if (hardware) CheckPools(dev.Get(),ctx.Get());
     Require(SUCCEEDED(dev->GetDeviceRemovedReason()),"device lost");
     ctx->ClearState();
     printf("PASS moving lamp shadows\n");

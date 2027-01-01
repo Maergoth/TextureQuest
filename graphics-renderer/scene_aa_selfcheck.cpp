@@ -136,8 +136,23 @@ struct Test
         using tq_aa::Mode;
         Check(tq_aa::ValidMode(-1) == Mode::None && tq_aa::ValidMode(3) == Mode::None, "invalid AA mode");
         const Mode defaults[] = {Mode::None, Mode::Spatial, Mode::Spatial, Mode::Temporal};
-        for (unsigned i = 0; i < tq_quality::Count; ++i)
+        std::unordered_map<std::string, float> ini;
+        const auto preferences = [&](unsigned i) {
+            TQTextureOnlyPreferences(i == 0,
+                [&](const char *key, auto &value) {
+                    const auto it = ini.find(key);
+                    if (it == ini.end()) return false;
+                    using T = std::remove_reference_t<decltype(value)>;
+                    if constexpr (std::is_same_v<T, bool>) value = it->second != 0;
+                    else value = it->second;
+                    return true;
+                }, [&](const char *key, auto value) { ini[key] = static_cast<float>(value); });
+        };
+        BilinearEnabled = true;
+        SurfaceSaturation = 0.275f;
+        for (unsigned i : {0u, 0u, 1u, 2u, 3u, 0u, 1u})
         {
+            preferences(i);
             tq_quality::VisitSettings(i, [&](const char *key, auto value) {
                 // Exercise all live values without invoking the INI-based softness migration.
                 if (std::string_view(key) == "SunShadowSoftening")
@@ -147,11 +162,26 @@ struct Test
             });
             Check(TextureQuestWorldGraphicsQualityPreset() == static_cast<int>(i), "preset detection");
             Check(tq_aa::Requested.load() == defaults[i], "wrong preset AA");
+            const auto mask = tq_world::WorldMask(shadows::SelectedWorldFeatures(), true, false);
+            if (!i) {
+                Check(!mask && !AnisotropyEnabled && !BilinearEnabled && !SurfaceSaturation.load() &&
+                    !shadowmaps::MovingShadows && !glow::Enabled && !glow::ParticlesEnabled &&
+                    !glow::ObjectsEnabled && !glow::SmoothLighting && !SunSoftness.load(),
+                    "Low must run textures only, including after Max");
+            } else {
+                Check(AnisotropyEnabled && BilinearEnabled && std::abs(SurfaceSaturation.load()-0.275f)<1e-5f,
+                    "Low appearance restoration");
+                Check((mask & tq_world::PointWork) && (mask & tq_world::AOWork) &&
+                    bool(mask & tq_world::SunWork) == (i >= 2) && glow::ParticlesEnabled == (i >= 2) &&
+                    shadowmaps::LightLimit == int(64u << i), "lighting tiers");
+            }
             tq_aa::Requested = i ? Mode::None : Mode::Temporal;
             Check(TextureQuestWorldGraphicsQualityPreset() == -1, "AA manual override ignored");
             Check(TQInitialAA(false, 0) == defaults[i] && TQInitialAA(true, 0) == Mode::None,
                   "legacy AA inference or explicit None lost");
         }
+        BilinearEnabled = false;
+        SurfaceSaturation = 0;
         Check(tq_world::WorldMask({false,false,false,false,true},true,false)==tq_world::SceneWork &&
               tq_world::WorldMask({false,false,false,false,true},false,false)==0, "AA-only master toggle");
         tq_aa::Requested = Mode::Temporal;

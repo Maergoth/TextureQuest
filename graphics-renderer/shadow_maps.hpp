@@ -48,7 +48,22 @@ static_assert((SIZE_STARTS[2]-SIZE_STARTS[1])*6 <= D3D11_REQ_TEXTURE2D_ARRAY_AXI
 static_assert((SIZE_STARTS[3]-SIZE_STARTS[2])*6 <= D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION);
 static_assert((MAX_LIGHTS-SIZE_STARTS[3])*6 <= D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION);
 constexpr UINT PREFERRED_MOVING_FACE_SIZE = 1024;
+constexpr UINT HIGH_MOVING_FACE_SIZE = 768;
 constexpr UINT FALLBACK_MOVING_FACE_SIZE = 512;
+// Derive the pool from the existing shadowed-lights budget, including custom
+// settings. No per-frame resizing when the visible light count fluctuates.
+constexpr int MEDIUM_SLOTS = 128;
+constexpr int BASE_SLOTS = SIZE_STARTS[3];
+constexpr int FAR_POOL = 2, EXTRA_POOL = 3;
+static_assert(SIZE_STARTS[FAR_POOL] < MEDIUM_SLOTS && MEDIUM_SLOTS < BASE_SLOTS);
+constexpr UINT MovingSizeForLimit(int limit)
+{
+    return limit <= MEDIUM_SLOTS ? FALLBACK_MOVING_FACE_SIZE
+        : limit <= BASE_SLOTS ? HIGH_MOVING_FACE_SIZE : PREFERRED_MOVING_FACE_SIZE;
+}
+static UINT RequestedMovingSize = 0;
+static int BaseCapacity = BASE_SLOTS;
+static bool ExtraAllocationFailed = false;
 // Resolved once on the render thread during allocation. Shader compilation never reads mutable device state.
 static UINT MOVING_FACE_SIZE = PREFERRED_MOVING_FACE_SIZE;
 constexpr UINT MAX_MOVING = 256;
@@ -917,6 +932,7 @@ static int GetSizeIndex(int slot)
 
 static int GetSizeEnd(int index)
 {
+    if (index == FAR_POOL) return BaseCapacity;
     return index + 1 < SIZE_COUNT ? SIZE_STARTS[index + 1] : MAX_LIGHTS;
 }
 
@@ -946,12 +962,56 @@ static bool CreateCubeArray(ID3D11Device *dev, UINT size, UINT count, ComPtr<ID3
     return SUCCEEDED(dev->CreateShaderResourceView(texture.Get(), &viewDesc, &view));
 }
 
-// Extra 256 maps cost 384 MiB at D32/256px; lower limits pay no texture cost.
-static bool EnsureExtraCubeArray(ID3D11Device *dev)
+// Resize only on a budget transition. Keep a complete old array until every
+// new view exists. The lower far slots keep their maps and lamp histories.
+static bool ResizeStaticPool(ID3D11Device *dev, ID3D11DeviceContext *ctx, int index, int end)
 {
-    constexpr int extra = SIZE_COUNT - 1;
-    return CubeViews[extra] || CreateCubeArray(dev, FACE_SIZES[extra], MAX_LIGHTS - SIZE_STARTS[extra],
-        CubeTextures[extra], &FaceViews[SIZE_STARTS[extra] * 6], CubeViews[extra]);
+    const int first = SIZE_STARTS[index];
+    const int count = end - first;
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11ShaderResourceView> view;
+    std::vector<ComPtr<ID3D11DepthStencilView>> faces(count * 6);
+    if (count && !CreateCubeArray(dev, FACE_SIZES[index], count, texture, faces.data(), view))
+        return false;
+
+    const int oldEnd = CubeTextures[index] ? GetSizeEnd(index) : first;
+    for (int slot = first; slot < std::min(oldEnd, end); ++slot)
+    {
+        if (!SlotLights[slot]) continue;
+        const auto owner = Lights.find(SlotLights[slot]);
+        if (owner == Lights.end() || !owner->second.BuiltFrame) continue;
+        for (UINT face = 0; face < 6; ++face)
+        {
+            const UINT slice = (slot - first) * 6 + face;
+            ctx->CopySubresourceRegion(texture.Get(), slice, 0, 0, 0, CubeTextures[index].Get(), slice, nullptr);
+        }
+    }
+    for (int slot = end; slot < oldEnd; ++slot)
+    {
+        const auto owner = Lights.find(SlotLights[slot]);
+        if (owner != Lights.end() && owner->second.Slot == slot)
+        {
+            owner->second.Slot = -1;
+            owner->second.BuiltFrame = 0;
+            owner->second.SlotChanged = false;
+        }
+        SlotLights[slot] = 0;
+        SlotActive[slot] = false;
+    }
+    for (int i = first * 6; i < end * 6; ++i) FaceViews[i] = std::move(faces[i - first * 6]);
+    for (int i = end * 6; i < oldEnd * 6; ++i) FaceViews[i].Reset();
+    CubeTextures[index] = std::move(texture);
+    CubeViews[index] = std::move(view);
+    if (index == FAR_POOL) BaseCapacity = end;
+    return true;
+}
+
+// Additional maps stay lazy. On memory pressure the current pools remain
+// usable. Do not keep retrying a failed expansion on every frame.
+static int SupportedLightCount(int requested)
+{
+    const int capacity = BaseCapacity < BASE_SLOTS || ExtraAllocationFailed ? BaseCapacity : MAX_LIGHTS;
+    return std::clamp(requested, 1, capacity);
 }
 
 static void ResetInstancedObjects()
@@ -1010,11 +1070,20 @@ static bool CreateMovingArray(ID3D11Device *dev, UINT size)
     ComPtr<ID3D11DepthStencilView> faces[MOVING_SLICES];
     if (!CreateCubeArray(dev, size, SIZE_STARTS[1], texture, faces, view))
         return false;
+    ComPtr<ID3D11DepthStencilView> layered;
+    if (MovingArrayView)
+    {
+        D3D11_DEPTH_STENCIL_VIEW_DESC desc{};
+        MovingArrayView->GetDesc(&desc);
+        if (FAILED(dev->CreateDepthStencilView(texture.Get(), &desc, &layered))) return false;
+    }
+    MovingArrayView = std::move(layered);
     MovingTexture = std::move(texture);
     MovingView = std::move(view);
     for (UINT i=0; i<MOVING_SLICES; ++i)
         MovingFaceViews[i] = std::move(faces[i]);
     MOVING_FACE_SIZE = size;
+    std::fill(std::begin(MovingMapUsed), std::end(MovingMapUsed), false);
     return true;
 }
 
@@ -1022,7 +1091,8 @@ static bool CreateMovingObjects(ID3D11Device *dev)
 {
     // One 96-slice D32 array. Release a partial allocation before attempting the smaller size.
     // Never publish a mixture of two allocations or retain a failed 384 MiB resource.
-    if (!CreateMovingArray(dev, PREFERRED_MOVING_FACE_SIZE) && !CreateMovingArray(dev, FALLBACK_MOVING_FACE_SIZE))
+    if (!CreateMovingArray(dev, RequestedMovingSize) &&
+        (RequestedMovingSize == FALLBACK_MOVING_FACE_SIZE || !CreateMovingArray(dev, FALLBACK_MOVING_FACE_SIZE)))
         return false;
 
     D3D11_BUFFER_DESC worldDesc = { MAX_MOVING * 48, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0,
@@ -1050,6 +1120,8 @@ static bool CreateObjects(ID3D11Device *dev)
     if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&dev1))))
         return false;
 
+    RequestedMovingSize = MovingSizeForLimit(LightLimit.load());
+    BaseCapacity = RequestedMovingSize == FALLBACK_MOVING_FACE_SIZE ? MEDIUM_SLOTS : BASE_SLOTS;
     // Preserve the original allocation until a selected light needs the extra tier.
     for (int index = 0; index < SIZE_COUNT - 1; ++index)
         if (!CreateCubeArray(dev, FACE_SIZES[index], GetSizeEnd(index) - SIZE_STARTS[index], CubeTextures[index],
@@ -1116,6 +1188,22 @@ static bool CreateObjects(ID3D11Device *dev)
         &DrawState));
 }
 
+static void UpdateShadowBudget(ID3D11Device *dev, ID3D11DeviceContext *ctx, int limit)
+{
+    const UINT size = MovingSizeForLimit(limit);
+    if (size == RequestedMovingSize) return;
+    RequestedMovingSize = size;
+    ExtraAllocationFailed = false;
+    if (limit <= BASE_SLOTS && CubeViews[EXTRA_POOL])
+        ResizeStaticPool(dev, ctx, EXTRA_POOL, BASE_SLOTS);
+    // Releasing the larger moving pool first on a downgrade reduces peak usage.
+    if (MOVING_FACE_SIZE != size && !CreateMovingArray(dev, size))
+        reshade::log::message(reshade::log::level::warning, "Keeping previous moving shadow resolution after allocation failure.");
+    const int capacity = limit <= MEDIUM_SLOTS ? MEDIUM_SLOTS : BASE_SLOTS;
+    if (capacity != BaseCapacity && !ResizeStaticPool(dev, ctx, FAR_POOL, capacity))
+        reshade::log::message(reshade::log::level::warning, "Keeping previous static shadow capacity after allocation failure.");
+}
+
 static void StartOver();
 
 static void Reset()
@@ -1155,6 +1243,9 @@ static void Reset()
     ScissorStates.clear();
     MovingTexture.Reset();
     MOVING_FACE_SIZE = PREFERRED_MOVING_FACE_SIZE;
+    RequestedMovingSize = 0;
+    BaseCapacity = BASE_SLOTS;
+    ExtraAllocationFailed = false;
     for (auto &view : MovingFaceViews)
         view.Reset();
     MovingView.Reset();
@@ -2338,6 +2429,8 @@ static void WriteState()
     WriteVector(file, CurrentFrame.Camera);
     fprintf(file, " (%d), next light key %llu, create failed %d\n", CurrentFrame.CameraKnown ? 1 : 0,
         static_cast<unsigned long long>(NextLightKey), CreateFailed ? 1 : 0);
+    fprintf(file, "static lamp base capacity %d, extra allocated %d, requested moving size %u\n",
+        BaseCapacity, CubeViews[EXTRA_POOL] ? 1 : 0, RequestedMovingSize);
     fprintf(file, "moving lamp array %u x %u x %u, allocated %d\n",
         MOVING_FACE_SIZE, MOVING_FACE_SIZE, MOVING_SLICES, MovingTexture ? 1 : 0);
     fprintf(file, "last second: %d frames, %d maps drawn, %d objects added, %d extra draws, %d moving draws (%d faces), "
@@ -2882,7 +2975,7 @@ static void FoldStackedLights()
 
 // gives the nearest lights a cube map slot. A slot keeps its map until a nearer light needs it, and then goes to the
 // light that was selected longest ago.
-static std::vector<uint64_t> AssignSlots()
+static std::vector<uint64_t> AssignSlots(ID3D11Device *dev, ID3D11DeviceContext *ctx, int limit)
 {
     // glow lights rank as if this many times further away, so lamps keep the larger maps
     constexpr float GLOW_RANK_FACTOR = 4;
@@ -2903,7 +2996,13 @@ static std::vector<uint64_t> AssignSlots()
         nearby.emplace_back(light.GlowHeld, (dx * dx + dy * dy + dz * dz) * factor, key);
     }
     std::sort(nearby.begin(), nearby.end());
-    nearby.resize(std::min<size_t>(nearby.size(), std::clamp(LightLimit.load(), 1, MAX_LIGHTS)));
+    if (SupportedLightCount(limit) > BASE_SLOTS && nearby.size() > BASE_SLOTS && !CubeViews[EXTRA_POOL]
+        && !ResizeStaticPool(dev, ctx, EXTRA_POOL, MAX_LIGHTS))
+    {
+        ExtraAllocationFailed = true;
+        reshade::log::message(reshade::log::level::warning, "Extra shadow array unavailable. Limiting this tier to the existing slots.");
+    }
+    nearby.resize(std::min<size_t>(nearby.size(), SupportedLightCount(limit)));
 
     // a light moves up a size only when it is this much nearer than the light it takes the slot from, so two lights
     // at about the same distance do not swap sizes every frame
@@ -3649,7 +3748,7 @@ static void DrawMovingMaps(ID3D11DeviceContext1 *ctx)
             }
         if (nearby.empty())
         {
-            if (MovingMapUsed[slot])
+            if (!instanced && MovingMapUsed[slot])
                 for (int face = 0; face < 6; ++face)
                     ctx->ClearDepthStencilView(MovingFaceViews[slot * 6 + face].Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
             MovingMapUsed[slot] = false;
@@ -3663,7 +3762,6 @@ static void DrawMovingMaps(ID3D11DeviceContext1 *ctx)
             for (int face = 0; face < 6; ++face)
             {
                 const UINT slice = static_cast<UINT>(slot * 6 + face);
-                ctx->ClearDepthStencilView(MovingFaceViews[slice].Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
                 const XMMATRIX viewMatrix = XMMatrixLookToLH(eye, FACE_DIRECTIONS[face], FACE_UPS[face]);
                 XMStoreFloat4x4(&faceRows[slice], XMMatrixTranspose(XMMatrixMultiply(viewMatrix, projection)));
                 for (const auto &[caster, relative, extent] : nearby)
@@ -3723,8 +3821,14 @@ static void DrawMovingMaps(ID3D11DeviceContext1 *ctx)
         particle_source_shadow::Clear(ctx);
         ctx->SwapDeviceContextState(previous.Get(), nullptr);
     }
-    if (instanced)
+    // Every active moving cube is rebuilt in this pass. Its layered view
+    // covers all 96 slices, so clear once rather than per light and face.
+    // Inactive slots are never sampled and need no standalone clear.
+    if (instanced && std::any_of(MovingMapUsed, MovingMapUsed + SIZE_STARTS[1], [](bool used) { return used; }))
+    {
+        ctx->ClearDepthStencilView(MovingArrayView.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
         DrawInstancedMoving(ctx, faces, faceRows);
+    }
     particle_moving::Draw(ctx,worldMeshes);
     if (DrawAdditionalMoving) DrawAdditionalMoving(ctx);
     MovingCasters.clear();
@@ -3751,7 +3855,7 @@ static void UploadLightTable(ID3D11DeviceContext *ctx)
     }
     table.Params = { NEAR_PLANE, float(MOVING_FACE_SIZE), Strength.load(), ShowColours.load() ? 1.0f : 0.0f };
     const bool legacy=LegacyPointSoftness.load();
-    table.Softness = { PointSoftness.load() * (legacy?1.0f:sun_softness_settings::Spread), legacy?1.0f:0.0f, 0, 0 };
+    table.Softness = { PointSoftness.load() * (legacy?1.0f:sun_softness_settings::Spread), legacy?1.0f:0.0f, float(FACE_SIZES[0]), 0 };
     for (int slot = 0; slot < MAX_LIGHTS; ++slot)
         table.Moving[slot] = { MovingMapUsed[slot] ? 1.0f : 0.0f, 0, 0, 0 };
     ctx->UpdateSubresource(LightTableBuffer.Get(), 0, nullptr, &table, 0, 0);
@@ -3799,17 +3903,9 @@ static void EndFrame(ID3D11Device *dev, ID3D11DeviceContext *ctx)
     const UINT probeSlot = FrameNumber % PROBE_LATENCY;
     ReadProbes(ctx, probeSlot);
     FoldStackedLights();
-    const std::vector<uint64_t> selected = AssignSlots();
-    if (!CubeViews[SIZE_COUNT - 1] && std::any_of(selected.begin(), selected.end(), [](uint64_t key) {
-            return Lights.at(key).Slot >= SIZE_STARTS[SIZE_COUNT - 1];
-        }) && !EnsureExtraCubeArray(dev))
-    {
-        reshade::log::message(reshade::log::level::error, "Could not allocate the requested extra shadow maps.");
-        Reset();
-        CreateFailed = true;
-        return;
-    }
-
+    const int limit = LightLimit.load();
+    UpdateShadowBudget(dev, ctx, limit);
+    const std::vector<uint64_t> selected = AssignSlots(dev, ctx, limit);
 
     ComPtr<ID3D11DeviceContext1> ctx1;
     if (SUCCEEDED(ctx->QueryInterface(IID_PPV_ARGS(&ctx1))))

@@ -306,6 +306,27 @@ static tq_aa::Mode TQInitialAA(bool saved, int value)
     return mode;
 }
 
+// Low has no sampler or surface pass. Keep prior appearance preferences across Low -> Low,
+// restarting the client, and switching back to a lighting preset in either settings UI.
+template<class Read, class Write>
+static void TQTextureOnlyPreferences(bool entering, Read read, Write write)
+{
+    auto preserve = [&](const char *preference, const char *key, auto current) {
+        if (!TQPresetSetting(key, current, false)) return;
+        if (entering) {
+            if (static_cast<float>(current) > 0) write(preference, current);
+            return;
+        }
+        decltype(current) previous{};
+        if (!read(preference, previous) || !(static_cast<float>(previous) > 0)) return;
+        if (current == 0 && static_cast<float>(previous) <= 100 && TQPresetSetting(key, previous, true))
+            write(key, previous);
+        write(preference, decltype(current){});
+    };
+    preserve("TextureQuestLowSurfaceSaturation", "SurfaceSaturation", 0.0f);
+    preserve("TextureQuestLowSmoothInterfaceText", "SmoothInterfaceText", false);
+}
+
 extern "C" __declspec(dllexport) uint32_t TextureQuestApplyWorldGraphicsQualityPreset(uint32_t index)
 {
     // Validate every key before changing anything; future schema extensions must
@@ -314,6 +335,9 @@ extern "C" __declspec(dllexport) uint32_t TextureQuestApplyWorldGraphicsQualityP
     if (!tq_quality::VisitSettings(index, [&](const char *name, auto value) {
         known = TQPresetSetting(name, value, false) && known;
     }) || !known) return 0;
+    TQTextureOnlyPreferences(index == 0,
+        [](const char *key, auto &value) { return reshade::get_config_value(nullptr, CONFIG_SECTION, key, value); },
+        [](const char *key, auto value) { reshade::set_config_value(nullptr, CONFIG_SECTION, key, value); });
     tq_quality::VisitSettings(index, [&](const char *name, auto value) {
         TQPresetSetting(name, value, true);
         // The logical toggle stores the existing native softness/preferences;
@@ -534,10 +558,10 @@ static void TQWorldBoundary(command_queue*queue,swapchain*,const rect*,const rec
         ok=TQApplySamplerStage(queue->get_device(),dev.Get(),ctx,&ID3D11DeviceContext::CSGetSamplers,&ID3D11DeviceContext::CSSetSamplers,enabled)&&ok;
     };
     if(restore)apply(false);
-    if(wanted)apply(true);
+    if(filtering)apply(true);
     TQSamplerBoundary=false;
     samplerRetry=!ok;
-    if(wanted&&!was&&!keepLights)shadowmaps::RebuildAll();
+    if(wanted&&!was&&!keepLights&&(work&tq_world::PointWork))shadowmaps::RebuildAll();
     if(!ok)reshade::log::message(reshade::log::level::error,"TextureQuest world sampler transition could not restore every original descriptor");
 }
 static void TQWorldDeviceReleased(device*dev)

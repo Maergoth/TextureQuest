@@ -202,9 +202,11 @@ void OnDestroyDevice(device* dev) {
 
 void OnPushDescriptors(command_list* cmd, shader_stage stages, pipeline_layout layout, uint32_t param,
                        const descriptor_table_update& update) {
-    if (!cmd || update.type != descriptor_type::texture_shader_resource_view || Global->Original.load() ||
-        !GameDevice(cmd->get_device())) return;
-    Global->Stream->Resolve(reinterpret_cast<uintptr_t>(cmd->get_device()), false,
+    if (!cmd || update.type != descriptor_type::texture_shader_resource_view || Global->Original.load()
+        || !update.count || !update.descriptors) return;
+    auto* dev = cmd->get_device();
+    if (!GameDevice(dev)) return;
+    Global->Stream->Resolve(reinterpret_cast<uintptr_t>(dev), false,
         static_cast<const resource_view*>(update.descriptors), update.count, [&](resource_view* views) {
             auto replacement = update;
             replacement.descriptors = views;
@@ -588,13 +590,20 @@ void OnTextureQuestOverlay(effect_runtime* runtime) {
     const bool presetsReady = Global->Config.WorldGraphics && Global->WorldGraphics.ReadPreset(preset);
     static constexpr const char* qualityNames[] = {"Low", "Medium", "High", "Max"};
     const char* qualityPreview = !presetsReady ? "Unavailable" :
-        preset >= 0 && preset < 4 ? qualityNames[preset] : "Custom";
+        preset == 0 ? "Low - Textures only" : preset > 0 && preset < 4 ? qualityNames[preset] : "Custom";
     ImGui::BeginDisabled(!presetsReady);
     ImGui::SetNextItemWidth(210.0f);
     if (ImGui::BeginCombo("Quality Presets", qualityPreview)) {
         for (uint32_t i = 0; i < std::size(qualityNames); ++i) {
-            if (ImGui::Selectable(qualityNames[i], preset == static_cast<int32_t>(i)))
+            if (ImGui::Selectable(i == 0 ? "Low - Textures only" : qualityNames[i], preset == static_cast<int32_t>(i)))
                 Global->WorldGraphics.RequestPreset(i);
+            static constexpr const char* tips[] = {
+                "Texture and map replacements only. Uses EQ2 lighting, shadows and filtering.",
+                "Spatial AA, ambient occlusion, object lighting and 512 px moving shadows.",
+                "Spatial AA, sun shadows, particle lights and 768 px moving shadows.",
+                "Temporal AA, full light budgets and 1024 px moving shadows."
+            };
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tips[i]);
             if (preset == static_cast<int32_t>(i)) ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
@@ -602,7 +611,7 @@ void OnTextureQuestOverlay(effect_runtime* runtime) {
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip(presetsReady ?
-            "Sets lighting features and light/shadow limits for your performance budget.\nKeeps your brightness, radius, color and softness settings. Changes to preset-controlled options show Custom.\nFrame Gen and Neural Rendering remain independent. Advanced contains individual controls." :
+            "Low keeps texture and map replacements only. Higher tiers add lighting, shadows and anti-aliasing.\nChoose Advanced for individual settings. Manual overrides show Custom.\nFrame Gen and Neural Rendering remain independent." :
             "Quality presets require the current managed EQ2 Graphics add-on. See Debug for details.");
 
     ImGui::Separator();
@@ -713,7 +722,7 @@ void Start(HMODULE module, HMODULE reshadeModule) {
     reshade::register_event<reshade::addon_event::map_buffer_region>(&OnRendererMap);
     reshade::register_event<reshade::addon_event::unmap_buffer_region>(&OnRendererUnmap);
     reshade::register_event<reshade::addon_event::update_buffer_region>(&OnRendererUpdate);
-    Log(reshade::log::level::info, "local test: background loading on, two workers, 1024 MiB cache");
+    Log(reshade::log::level::info, "background texture loading on, two workers, 1024 MiB cache");
     Global->Shortcut->Start();
     Log(reshade::log::level::info, "loaded " + std::to_string(state->Map.Rows.size()) + " textures from " + std::to_string(state->Map.Archives.size()) + " archives");
 }
