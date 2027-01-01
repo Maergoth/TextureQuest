@@ -1,14 +1,22 @@
 # Channel downloads and the local DDS cache
 
-TextureQuest 1.13.30 downloads channel-source.json, the pinned indexes and
+TextureQuest 1.13.31 downloads channel-source.json, the pinned indexes and
 required channels-*.zip chunks from TextureQuest-Textures. Downloads contain
 generated color channels or added material detail and lookup metadata. No original
 alpha planes, original DDS headers/tails, whole DDS or game PAKs are downloaded.
 
 Install graphics hook downloads, reconstructs, builds the map and installs the
 hook automatically. Download / Resume can also prepare the cache separately.
-With pack 1.3.5 about 32.6 GB of downloads become up to 115.2 GB of local textures.
+With pack 1.3.5 about 32.6 GB of downloads become about 51.2 GB of local textures.
 The player's existing EQ2 installation supplies protected original channels.
+
+## Local material storage
+
+Only the approved 1K maps use the new storage format. The full cache is 51,187,181,298 bytes of texture files, excluding filesystem overhead, receipts and temporary downloads. Existing color and Righteousness files continue to use ordinary DDS storage. The published texture release and all URLs remain unchanged.
+
+The lookup and roster always describe the decoded DDS. A map with no plain DDS can use a sibling file named with the same digest and a `.tqz` extension. The header and trailer remain local, followed by the packed differences between consecutive values in each channel. Gloss stores a single verified scalar plane. Directions and reflections use blocks of 16 signed byte differences with a lossless width selected per block. The reader bounds both inputs and outputs, restores the channels, verifies SHA-256 and checks the layout before use. It keeps a 64 MiB cache with at most 16 entries, plus any active read pins. No expanded file is written during play.
+
+Install the matching graphics add-on before converting existing maps with **Verify / Update textures**. Conversion holds each verified original until the packed copy passes an independent readback. Interrupted conversions can resume with either representation. Older add-ons can only read the ordinary DDS files. Keep the launcher and add-on together when moving the portable data folder.
 
 ## Reconstruction and updates
 

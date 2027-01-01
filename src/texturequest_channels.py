@@ -29,6 +29,7 @@ import texturequest_channel_codec as codec
 import texturequest_channel_delta as delta
 import texturequest_materials as materials
 import texturequest_material_1k as one
+import texturequest_map_cache as map_cache
 
 _download = partial(download_archive, retry_bad_transport=True)
 
@@ -268,7 +269,65 @@ class ChannelStore(DDSStore):
         self._commit(core._plain(self.state_dir / 'dds-prepared.json', self.state_dir), value)
         return value
 
-    def prepare(self,source,game,choices,*,opener=urlopen,pause=None,progress=lambda _:None,overall=lambda *_:None,in_use=lambda:False):
+    def _packed_pins(self, previous):
+        """Only reuse compressed fingerprints from a committed preparation."""
+        if not previous or 'packed_maps' not in previous:
+            return {}
+        try:
+            pin = previous['packed_maps']
+            path = core._plain(pin['path'], self.base/'metadata')
+            need(0 < pin['bytes'] <= MAX_INDEX, 'Invalid material cache inventory')
+            with catalog.held(path) as (stream, size):
+                need(size[2] == pin['bytes'], 'Material inventory size changed')
+                raw = stream.read()
+                need(sha(raw) == pin['sha256'], 'Material inventory checksum changed')
+            result = core._json(raw)
+            return result if isinstance(result, dict) else {}
+        except (OSError, ValueError, TypeError, KeyError):
+            # Missing or damaged shortcuts force full decompression + SHA checks.
+            return {}
+
+    @staticmethod
+    def _save_material(path, obj, raw, scalar, pause, retire=None):
+        """Finish and read back the new representation before retiring any raw copy."""
+        if not path.exists():
+            packed = map_cache.encode(raw, scalar)
+            check_pause(pause)
+            _write_new(path, packed)
+        with catalog.held(path) as (stream, identity):
+            stored = identity[2]
+            need(map_cache.read(stream, stored, obj) == raw, 'Material cache readback differs')
+            pin = dict(bytes=stored, sha256=catalog.sha_file(stream))
+            check_pause(pause)
+            if retire is not None:
+                retire.remove()
+            return pin
+
+    def _existing_material(self, path, obj, scalar, pins, compact, pause):
+        from texturequest_direct import DirectoryCustody, FileCustody
+        packed = core._plain(path.with_suffix('.tqz'), self.objects)
+        if path.exists():
+            if not compact:
+                pin_file(path, obj)
+                return None
+            # Keep the exact source and directory held through the new file's
+            # independent readback. An interruption can leave both files.
+            with DirectoryCustody(path.parent), FileCustody(path) as original:
+                original.checked(dict(obj, name=path.name), pause)
+                original.stream.seek(0)
+                raw = original.stream.read(obj['bytes'] + 1)
+                return self._save_material(packed, obj, raw, scalar, pause, original)
+        with catalog.held(packed) as (stream, identity):
+            size = identity[2]
+            need(136 < size < obj['bytes'] and packed.stat().st_nlink == 1, 'Invalid material cache file')
+            pin = dict(bytes=size, sha256=catalog.sha_file(stream))
+            if pins.get(obj['sha256']) != pin:
+                stream.seek(0)
+                map_cache.read(stream, size, obj)
+            return pin
+
+    def prepare(self,source,game,choices,*,opener=urlopen,pause=None,progress=lambda _:None,overall=lambda *_:None,in_use=lambda:False,
+                compact_existing=False):
         source=validate_source(source);game=core._plain(core.validate_game(game).parent)
         self.base=core._plain(self.base,self.state_dir)
         self.objects=core._plain(self.objects,self.base)
@@ -276,6 +335,7 @@ class ChannelStore(DDSStore):
         with core._lock(self.state_dir/'operation.lock'),core._lock(self.state_dir/'sideload/helper-owner.lock'):
             need(not in_use(),'Close EQ2 before preparing texture updates.')
             pointer=core._plain(self.state_dir/'dds-prepared.json',self.state_dir)
+            previous=None
             if pointer.exists():
                 previous=core._load(pointer)
                 need(previous.get('schema')=='texturequest-loose-dds-prepared-v1','Unknown preparation is preserved')
@@ -284,6 +344,8 @@ class ChannelStore(DDSStore):
                     need(previous['source_sha256']==core._digest(source),'Published source changed without a version change')
             metadata=core._plain(self.base/'metadata',self.base);metadata.mkdir(exist_ok=True)
             index, transports, zip_entries = load_inventory(source, choices, metadata, opener, pause)
+            known_packed = self._packed_pins(previous)
+            packed_maps = {}
             self.objects.mkdir(exist_ok=True);core._plain(self.objects/'dds',self.objects).mkdir(exist_ok=True)
             downloads=core._plain(self.base/'downloads',self.base);downloads.mkdir(exist_ok=True)
             scratch=core._plain(self.base/'scratch',self.base);scratch.mkdir(exist_ok=True)
@@ -328,7 +390,13 @@ class ChannelStore(DDSStore):
                         obj=dict(sha256=row['object_sha256'],bytes=len(raw))
                         verify_dds(raw,obj,[row['target']])
                         destination=core._plain(self.objects/'dds'/(row['object_sha256']+'.dds'),self.objects)
-                        _write_new(destination,raw);ready.append(row)
+                        if row['profile'] in one.KINDS:
+                            packed = core._plain(destination.with_suffix('.tqz'), self.objects)
+                            packed_maps[obj['sha256']] = self._save_material(
+                                packed, obj, raw, one.KINDS[row['profile']]=='gloss', pause)
+                        else:
+                            _write_new(destination,raw)
+                        ready.append(row)
                         overall('Building local textures',len(ready),total,len(ready),total)
                 path.unlink() # Only our verified transport ZIP; local DDS survive interruption.
             # One transport can run while the next chunk's local outputs are
@@ -340,13 +408,26 @@ class ChannelStore(DDSStore):
                 for name,chunk in chunks.items():
                     check_pause(pause)
                     required=[]
+                    checked_use=False
                     for row in chunk_rows[name]:
                         check_pause(pause)
                         if active is not None and active[0].done():active[0].result()
                         path=core._plain(self.objects/'dds'/(row['object_sha256']+'.dds'),self.objects)
-                        if path.exists():
+                        kind=one.KINDS.get(row['profile'])
+                        if path.exists() or (kind and core._plain(path.with_suffix('.tqz'), self.objects).exists()):
                             obj=dict(sha256=row['object_sha256'],bytes=128+row['target']['mip_bytes']+row['target']['tail_bytes'])
-                            pin_file(path,obj);ready.append(row)
+                            if kind:
+                                if compact_existing and not checked_use:
+                                    need(not in_use(),'Close EQ2 before compacting material maps.')
+                                    checked_use=True
+                                if compact_existing and path.exists():
+                                    overall('Compressing saved material maps', checked, total, checked, total)
+                                pin = self._existing_material(path, obj, kind=='gloss', known_packed, compact_existing, pause)
+                                if pin:
+                                    packed_maps[obj['sha256']]=pin
+                            else:
+                                pin_file(path,obj)
+                            ready.append(row)
                         else:required.append(row)
                         checked+=1
                     overall('Checking saved textures',checked,total,checked,total)
@@ -389,6 +470,9 @@ class ChannelStore(DDSStore):
                        coverage=dict(mapped_groups=coverage['mapped_groups'],selected_groups=len(recipes),pending_groups=coverage['pending_groups'],report=self._metadata(coverage)))
             if native_count:
                 value['coverage']['native_groups']=native_count
+            if packed_maps:
+                value.update(packed_maps=self._metadata(packed_maps), packed_count=len(packed_maps),
+                             stored_bytes=sum(packed_maps.get(o['sha256'],o)['bytes'] for o in objects))
             self.verify(value,full=False)
             self._commit(pointer,value)
             progress('Textures ready.' if not coverage['pending_groups'] else str(coverage['pending_groups'])+' changed or missing source groups stay original; details saved in the coverage report.')

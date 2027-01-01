@@ -14,6 +14,7 @@ from texturequest_latest import _read, version_number
 from texturequest_release import check_pause
 from texturequest_direct import _download
 import texturequest_graphics_catalog as catalog
+import texturequest_map_cache as map_cache
 from texturequest_shared_textures import resolve
 
 REPOSITORY = 'https://github.com/Maergoth/TextureQuest-Textures'
@@ -192,6 +193,12 @@ class DDSStore:
             need(obj['entry'] == 'dds/' + obj['sha256'] + '.dds' and
                  re.fullmatch('[a-f0-9]{64}', obj['sha256']) is not None, 'DDS prepared path changed')
             path = core._plain(self.objects / obj['entry'], self.objects)
+            if (prepared.get('distribution') == 'generated-channels-only' and not path.exists()
+                    and map_cache.eligible(obj['bytes'])):
+                packed = core._plain(path.with_suffix('.tqz'), self.objects)
+                need(packed.is_file(), 'Saved material map missing: ' + obj['sha256'])
+                map_cache.verify(packed, obj, full=full)
+                continue
             need(path.is_file() and path.stat().st_size == obj['bytes'], 'Saved DDS missing: ' + obj['sha256'])
             if full:
                 pin_file(path, obj)

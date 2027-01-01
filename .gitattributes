@@ -3,6 +3,8 @@ CHANGELOG.md text eol=lf
 RELEASE-NOTES.md text eol=lf
 /graphics-addon/addon.cpp -text
 /graphics-addon/material_upload.hpp -text
+/graphics-addon/compressed_map.hpp -text
+/graphics-addon/dds_reader.hpp text eol=crlf
 /graphics-addon/material_selfcheck.cpp -text
 /graphics-addon/regular_material_selfcheck.cpp -text
 /tools/regular_materials.py -text

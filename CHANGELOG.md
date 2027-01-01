@@ -4,6 +4,13 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.31 — Compressed 1K material cache
+
+- The launcher stores new 1K maps in individual lossless files. The updated graphics add-on expands a map in memory on first use. The comparison shortcut still uses the original detail levels.
+- The 15,632 maps use 23.37 GB on disk. A complete 1.3.5 texture cache uses about 51.2 GB, saving 64.05 GB. Leave additional space for metadata and temporary files. Download sizes are unchanged.
+- Already downloaded pack 1.3.5? Close EQ2 and finish upgrading the graphics add-on first. Choose **Verify / Update textures** to convert existing maps in place without downloading them again. Each smaller file is checked before its larger copy is retired.
+- Offline tests checked the decoded bytes against the released files. First loads take additional CPU time. In-game performance and appearance remain unverified.
+
 ## 1.13.30 — 1K surface detail, gloss and reflections
 
 - Texture pack 1.3.5 adds 5,978 normal maps, 9,579 gloss maps and 75 reflection maps at 1024 × 1024. These use regular upscaling. Righteousness keeps its previously released 2K surface detail.

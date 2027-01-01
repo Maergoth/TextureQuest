@@ -1,5 +1,6 @@
 // Offline test against a launcher-created lookup and its verified local DDS folder.
 #include "material_upload.hpp"
+#include "dds_reader.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -24,6 +25,7 @@ int main(int argc, char** argv) {
     tq::TextureMap map;
     Check(map.Load(Read(argv[1])),"map rejected");
     const std::filesystem::path base(argv[2]);
+    tq::DDSReader reader(base.wstring()+L"\\",map);
     unsigned count=0, gloss=0, reflections=0;
     for (const auto& r : map.Rows) {
         const auto kind = tq::RegularMaterial(map,r);
@@ -32,9 +34,8 @@ int main(int argc, char** argv) {
         auto altered=r;
         altered.TargetMips--;
         Check(tq::RegularMaterial(map,altered)==tq::MaterialKind::None,"invalid mip count accepted");
-        const auto content=Read(base/map.Archives[r.Archive].Name);
-        Check(r.PixelOffset+r.PixelBytes<=content.size(),"material read bounds");
-        const auto* pixels=content.data()+r.PixelOffset;
+        const auto* pixels=reader.Read(r);
+        Check(pixels && reader.Read(r)==pixels,"material read or cache hit failed");
         tq::Layout layout{r.Width,r.Height,r.Mips,r.Family};
         tq::Subresource levels[16]{}, packed[16]{};
         std::vector<unsigned char> scalar;

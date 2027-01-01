@@ -807,12 +807,21 @@ class TextureQuestApp:
         self.pack_versions_label.configure(text=("Saved texture cache: " + self.prepared['texture_version']) if self.prepared else "Uses your game files to build a local texture cache")
         self.download_button.configure(text="Verify / Update textures" if self.prepared else "Download / Resume")
         pending = (self.prepared or {}).get('coverage', {}).get('pending_groups', 0)
-        total_cache = source.get('reconstructed_local_bytes', 115_239_196_839)
-        cache_label = f"Up to {human_bytes(total_cache)} local cache"
+        total_cache = source.get('reconstructed_local_bytes', 51_187_181_298)
+        # The public descriptor describes decoded DDS bytes. This size is the
+        # measured cache for this release only. Saved caches report actual bytes.
+        if source.get('index',{}).get('sha256') == 'd250eb0a212fe6d4fb0f1ebaa53a40748ac07f9db562dc20215c38b1f77804ec':
+            total_cache = 51_187_181_298
+        cache_label = f"About {human_bytes(total_cache)} local cache"
         if self.prepared and pending:
             cache_label = f"Saved texture cache · {pending:,} changed source groups stay original"
         elif self.prepared and self.prepared['texture_version'] == source.get('texture_version'):
-            cache_label = "Saved texture cache"
+            if source.get('material_chunks') and 'packed_maps' not in self.prepared:
+                cache_label = "After upgrading, verify textures to compress saved maps"
+            elif self.prepared.get('stored_bytes'):
+                cache_label = f"Saved texture cache · {human_bytes(self.prepared['stored_bytes'])} on disk"
+            else:
+                cache_label = "Saved texture cache"
         self.download_label.configure(text=cache_label)
         self.install_label.configure(text=(self.component_error if self.component_error else
             "Close EQ2, then Apply changes. Your textures stay cached." if component_pending or quality_pending and graphics.get('installed') else
@@ -928,7 +937,8 @@ class TextureQuestApp:
     def finish_progress(self, kind):
         self.progress.configure(value=100)
         objects = self.dds_store.object_rows(self.prepared) if self.prepared else []
-        self.overall_label.configure(text=f"Textures ready: {len(objects):,} DDS files · {human_bytes(sum(r['bytes'] for r in objects))}")
+        stored = (self.prepared or {}).get('stored_bytes', sum(r['bytes'] for r in objects))
+        self.overall_label.configure(text=f"Textures ready · {len(objects):,} files · {human_bytes(stored)} on disk")
 
     def inspect(self, game, prepared=None, verify=False):
         if not game:
