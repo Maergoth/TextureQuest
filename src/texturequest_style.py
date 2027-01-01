@@ -1,11 +1,10 @@
 """Presentation helpers for the launcher. All assets are local, also in a frozen build."""
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
-import time
 import tkinter as tk
 
 from PIL import Image, ImageTk
+from texturequest_video import MOVIE, Player
 
 BG, PANEL, INK, MUTED = "#101921", "#16232b", "#f1eadb", "#b3c2c6"
 GREEN, DARK, GOLD, LINE = "#7fdfc4", "#092e2b", "#edc887", "#415059"
@@ -15,7 +14,7 @@ BRASS = "#977245"
 
 def motion_allowed():
     if sys.platform != "win32":
-        return True
+        return False
     import ctypes
     enabled = ctypes.c_int()
     # SPI_GETCLIENTAREAANIMATION honours Windows' Animation effects setting.
@@ -23,29 +22,18 @@ def motion_allowed():
         0x1042, 0, ctypes.byref(enabled), 0) and enabled.value)
 
 
-def paint_frame(scene, original, phase, size):
-    # Never pass a widget or PhotoImage into the worker.
-    if scene is None:
-        from texturequest_painting import Painting
-        scene = Painting(original)
-    return scene, scene.frame(phase, size)
-
-
 class Masthead(tk.Canvas):
     def __init__(self, parent):
         super().__init__(parent, height=1, width=1, bg=BG, highlightthickness=0, borderwidth=0)
-        self.pending = None
-        self.worker = self.future = self.scene = None
-        self.game_active = False
+        self.pending = self.player = None
         self.motion = motion_allowed()
-        self.elapsed = 0.
-        self.last_tick = None
         try:
-            with Image.open(Path(__file__).parent / 'assets' / 'texturequest-banner.png') as image:
+            with Image.open(MOVIE.with_suffix(".png")) as image:
                 self.original = image.convert("RGB")
         except OSError:
             self.original = None
         self.bind("<Configure>", self.schedule)
+        self.bind("<Unmap>", self.hide)
         self.bind("<Destroy>", self.cancel)
 
     def stop_timer(self):
@@ -53,14 +41,19 @@ class Masthead(tk.Canvas):
             self.after_cancel(self.pending)
             self.pending = None
 
+    def hide(self, _event):
+        if self.player:
+            self.player.show(None)
+
     def cancel(self, _event):
         self.stop_timer()
         self.motion = False
-        if self.worker is not None:
-            self.worker.shutdown(wait=False, cancel_futures=True)
-        self.worker = self.future = self.scene = None
+        if self.player:
+            self.player.close()
+            self.player = None
 
     def schedule(self, event):
+        self.hide(event)
         self.stop_timer()
         self.pending = self.after(35, self.render)
 
@@ -71,50 +64,35 @@ class Masthead(tk.Canvas):
         if self.original is None:
             self.create_text(w//2, h//2, text="TextureQuest", font=("Georgia", 26, "bold"), fill=GOLD)
             return
-        # Keep both portraits, Luclin and the full wordmark on shorter screens.
-        # Crop the water first, then add side margins without stretching the art.
+        # Keep both portraits and the full wordmark on shorter screens.
         width = min(w, max(1, int(h*4.4)))
         height = max(1, round(width * self.original.height / self.original.width))
         self.size = width, height
+        x, y = (w-width)//2, max(0, (h-height)//2)
+        self.target = self.winfo_id(), x, y, width, height
         self.photo = ImageTk.PhotoImage(self.original.resize(self.size, Image.Resampling.LANCZOS), master=self)
-        self.item = self.create_image(w//2, max(0, (h-height)//2), anchor="n", image=self.photo)
+        self.create_image(x, y, anchor="nw", image=self.photo)
         if self.motion:
-            self.pending = self.after(350, self.tick)
+            self.pending = self.after(125, self.tick)
 
     def foreground(self):
         return self.winfo_viewable() and self.tk.call("focus", "-displayof", self._w)
 
     def tick(self):
+        # Only the window state depends on Tk. The movie runs on its own clock,
+        # even while the launcher is processing a large batch of progress events.
         self.pending = None
-        if self.game_active or not self.foreground():
-            self.last_tick = None
-            self.pending = self.after(500, self.tick)
-            return
-        # One job at a time. Slow frames never queue up behind a resize or a launch.
-        if self.future is not None and not self.future.done():
-            self.pending = self.after(12, self.tick)
-            return
-        try:
-            if self.future is not None:
-                self.scene, frame = self.future.result()
-                self.future = None
-                if frame.size == self.size:
-                    photo = ImageTk.PhotoImage(frame, master=self)
-                    self.itemconfigure(self.item, image=photo)
-                    self.photo = photo
-            if self.worker is None:
-                self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="painting")
-            now = time.monotonic()
-            if self.last_tick is not None:
-                self.elapsed = (self.elapsed + min(now - self.last_tick, .1)) % 8.
-            self.last_tick = now
-            self.future = self.worker.submit(paint_frame, self.scene, self.original, self.elapsed / 8., self.size)
-        except Exception:
-            # Graphics dependencies or a mismatched illustration must never block Play.
+        if self.player and self.player.error:
             self.cancel(None)
             self.render()
             return
-        self.pending = self.after(48, self.tick)
+        if self.foreground():
+            if not self.player:
+                self.player = Player()
+            self.player.show(self.target)
+        else:
+            self.hide(None)
+        self.pending = self.after(175, self.tick)
 
 
 def divider(parent, row):
@@ -176,4 +154,3 @@ def primary(parent, command, scale):
     b.bind("<Enter>", lambda _: b.configure(image=b.hot) if b['state']=='normal' else None)
     b.bind("<Leave>", lambda _: b.configure(image=b.normal) if b['state']=='normal' else None)
     return rim, b
-

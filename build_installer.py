@@ -22,6 +22,7 @@ BUILD = ROOT / "build"
 DEST = ROOT / "dist"
 NAME = "TextureQuest"
 BANNER = Path("assets/texturequest-banner.png")
+MOVIE = BANNER.with_suffix(".mp4")
 sys.path.insert(0, str(SRC))
 from texturequest_version import APP_VERSION
 VERSION = APP_VERSION
@@ -66,10 +67,10 @@ def stage_changelog(source, destination, app_version):
     return hashlib.sha256(raw).hexdigest()
 
 
-def stage_banner(stage, source_hashes):
+def stage_banner(stage, source_hashes, asset=BANNER):
     """Keep the launcher's relative asset path in both source and frozen builds."""
-    source = SRC / BANNER
-    target = stage / BANNER
+    source = SRC / asset
+    target = stage / asset
     source_hashes[source.relative_to(ROOT).as_posix()] = sha(source)
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, target)
@@ -154,7 +155,8 @@ def main():
                "--name", NAME, "--paths", str(stage), "--distpath", str(DEST), "--workpath", str(BUILD / "pyinstaller"),
                "--specpath", str(BUILD), "--add-data", str(bundled_manifest) + ":.",
                "--add-data", str(bundled_changelog) + ":.",
-               "--add-data", stage_banner(stage, source_hashes)]
+               "--add-data", stage_banner(stage, source_hashes),
+               "--add-data", stage_banner(stage, source_hashes, MOVIE)]
     if loader is not None:
         resources = BUILD / "loader-resources"
         # A build never mutates the admitted native input tree.
@@ -206,8 +208,9 @@ def main():
         if fresh != loader or admit_portable_payload(resources) != staged_loader:
             raise RuntimeError("Loader resources changed during build")
     folder = DEST / NAME
-    if sha(folder / "_internal" / BANNER) != source_hashes["src/" + BANNER.as_posix()]:
-        raise RuntimeError("Packaged launcher banner differs from its canonical source")
+    for asset in (BANNER, MOVIE):
+        if sha(folder / "_internal" / asset) != source_hashes["src/" + asset.as_posix()]:
+            raise RuntimeError("Packaged launcher art differs from source: " + str(asset))
     if sha(folder / "_internal/CHANGELOG.md") != changelog_hash:
         raise RuntimeError("Packaged changelog differs from its canonical source")
     if sha(folder / '_internal/quality-presets.json') != source_hashes['src/quality-presets.json']:

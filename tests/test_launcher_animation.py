@@ -54,39 +54,63 @@ class PlaybackTests(unittest.TestCase):
         banner.render()
         return banner
 
-    def test_animation_reuses_item_and_pauses_for_game_and_background(self):
+    def test_video_plays_during_ui_stalls_and_pauses_in_background(self):
         banner = self.make_banner(True)
-        self.until(lambda: banner.elapsed > .08)
+        self.until(lambda: banner.player is not None and banner.player.presented > 2)
+        player = banner.player
+        count = player.presented
+        time.sleep(.22)  # Deliberately stop pumping Tk messages, as during a slow update.
+        self.assertGreater(player.presented, count + 2)
         self.assertEqual(len(banner.find_all()), 1)
-        banner.game_active = True
-        self.until(lambda: banner.last_tick is None)
-        paused = banner.elapsed
         banner.foreground = lambda: False
-        banner.game_active = False
-        timer = banner.pending
-        self.until(lambda: timer != banner.pending)
-        self.assertEqual(paused, banner.elapsed)
+        self.until(lambda: player.target is None)
+        paused = player.presented
+        time.sleep(.08)
+        self.assertEqual(paused, player.presented)
         banner.foreground = lambda: True
-        self.until(lambda: banner.elapsed > paused)
         with patch.object(banner, "winfo_width", return_value=720), \
                 patch.object(banner, "winfo_height", return_value=240):
             banner.schedule(None)
-            self.until(lambda: banner.photo.width() == 720)
-            resized = banner.photo
-            self.until(lambda: banner.photo is not resized)
+            self.until(lambda: player.presented > paused)
+            self.assertEqual(player.target[-2:], (720, 240))
             self.assertEqual((banner.photo.width(), banner.photo.height()), (720, 240))
         banner.destroy()
-        self.assertIsNone(banner.worker)
+        self.assertFalse(player.thread.is_alive())
+        self.assertFalse(player.decoder.is_alive())
+        self.assertEqual(len(player.ready), 0)
         self.assertIsNone(banner.pending)
 
-    def test_reduced_motion_and_failed_renderer_keep_static_banner(self):
+    def test_reduced_motion_and_failed_decoder_keep_static_banner(self):
         banner = self.make_banner(False)
         self.assertIsNone(banner.pending)
-        self.assertIsNone(banner.worker)
+        self.assertIsNone(banner.player)
         self.assertEqual(len(banner.find_all()), 1)
-        with patch.object(style, "paint_frame", side_effect=ValueError("mismatched art")):
+        with patch("texturequest_video.Video", side_effect=ValueError("unavailable video")):
             banner = self.make_banner(True)
             self.until(lambda: not banner.motion)
-            self.assertIsNone(banner.worker)
+            self.assertIsNone(banner.player)
             self.assertEqual(len(banner.find_all()), 1)
 
+
+class MovieTests(unittest.TestCase):
+    def test_full_clip_decodes_and_rewinds_without_repeating_end_point(self):
+        from texturequest_video import Video, FRAME_COUNT, SIZE, FPS
+        self.assertEqual((FPS, FRAME_COUNT, SIZE), (60, 480, (2172, 724)))
+        with Video() as video:
+            first = video.next()
+            for _ in range(FRAME_COUNT - 1):
+                last = video.next()
+            self.assertFalse((first == last).all())
+            self.assertTrue((video.next() == first).all())
+
+    def test_progress_never_coalesces_completion_error_or_partial_versions(self):
+        import queue
+        from texturequest_app import display_events
+        events = queue.Queue()
+        for i in range(200):
+            events.put(("app-update-progress", dict(done=i)))
+        tail = [("done", "app-update", {}), ("version-progress", {"pack": 1}),
+                ("version-progress", {"app": 1}), ("error", "check", "offline")]
+        for event in tail:
+            events.put(event)
+        self.assertEqual(list(display_events(events)), [("app-update-progress", dict(done=199)), *tail])

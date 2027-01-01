@@ -1,4 +1,4 @@
-TextureQuest 1.13.37 — Windows x64
+TextureQuest 1.13.38 — Windows x64
 
 First setup
 
@@ -9,8 +9,8 @@ First setup
    containing EverQuest2.exe. Choose Graphical Effects / DLSS if desired.
 4. Select Install TextureQuest. When setup finishes, select Play EQ2 at the
    bottom right or launch EQ2 normally. TextureQuest can stay closed, even
-   after a reboot. Banner animation pauses while EQ2 runs or the launcher
-   is in the background.
+   after a reboot. The banner plays a local 60 FPS video and pauses when
+   the launcher is in the background. Windows animation effects control playback.
 
 Texture pack 1.3.6 adds custom 2K surface detail, gloss and reflections to Marr.
 Updating from 1.3.5 downloads about 11 MB of new textures.
