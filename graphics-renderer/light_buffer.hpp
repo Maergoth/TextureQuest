@@ -22,6 +22,8 @@
 #include "sun_state_policy.hpp"
 #include "sun_softness_settings.hpp"
 #include "scene_aa.hpp"
+#include "scene_history.hpp"
+#include <string>
 #include "owned_sun_constants.hpp"
 #include <atomic>
 #include <chrono>
@@ -1247,6 +1249,9 @@ static ComPtr<ID3D11PixelShader> SceneAA;
 static bool SceneAAFailed;
 // Compiled once by the existing lamp worker. Bytecode is device independent.
 static ComPtr<ID3DBlob> SceneAACode;
+static ComPtr<ID3DBlob> TemporalCode;
+static ComPtr<ID3D11PixelShader> TemporalAA;
+static tq_aa::SceneHistory PreviousScene;
 static std::atomic<bool> SceneAAReady{false};
 // whether the bound render target is screen-sized
 static bool ScreenTarget;
@@ -1461,6 +1466,7 @@ static void OnDestroyResource(device *,resource handle)
 
 static void ReleaseLightBuffer()
 {
+    PreviousScene = {};
     if(LightBuffer&&shadowmaps::SceneEpochChanged)shadowmaps::SceneEpochChanged();
     ResetSunHistory();
     ++ThisFrame.LightBufferReleased;
@@ -1507,6 +1513,7 @@ static void ReleaseLightBuffer()
 static void OnDestroyDevice(device *)
 {
     SceneAA.Reset();
+    TemporalAA.Reset();
     SceneAAFailed = false;
     SceneCopies = {};
     ReleaseLightBuffer();
@@ -1566,6 +1573,8 @@ static ComPtr<ID3DBlob> CompileShader(const char *entry, const char *target, con
 static void CompileSceneAA()
 {
     SceneAACode = CompileShader("ps_main", "ps_5_0", tq_aa::Shader);
+    const std::string temporal = std::string("#define TQ_TEMPORAL 1\n") + tq_aa::Shader;
+    TemporalCode = CompileShader("ps_main", "ps_5_0", temporal.c_str());
     SceneAAReady.store(true, std::memory_order_release);
 }
 
@@ -2240,6 +2249,7 @@ static void StartScene(bool ordinaryFrame=false)
     SceneCopies = {};
     if(!ordinaryFrame)
     {
+        PreviousScene.frame = 0;
         DirectionCorrection.Clear();
         for(auto &map:CascadeMaps){map.NativeWrites=0;map.NativeWriteFrame=map.NativeWriteEpoch=0;}
     }
@@ -3341,13 +3351,39 @@ static bool TrySceneAA(shadowmaps::BoundDraw &bound, Draw draw)
             SceneAAFailed = true;
             return false;
         }
+        if (TemporalCode)
+            dev->CreatePixelShader(TemporalCode->GetBufferPointer(), TemporalCode->GetBufferSize(),
+                nullptr, &TemporalAA);
     }
     SceneCopies.applied = true;
-    ctx->PSSetShader(SceneAA.Get(), nullptr, 0);
-    draw();
-    ctx->PSSetShader(native.Get(), nullptr, 0);
+    ComPtr<ID3D11DeviceContext1> ctx1;
+    D3D11_TEXTURE2D_DESC depthDesc;
+    const auto now = tq_aa::SceneHistory::Clock::now();
+    const auto eye = shadowmaps::Camera;
+    const bool save = TemporalAA && DepthCopied && DepthCopyView && WorldToClipKnown
+        && shadowmaps::CameraFound && shadowmaps::CurrentFrame.CameraKnown
+        && !XMMatrixIsNaN(WorldToClip) && !XMMatrixIsInfinite(WorldToClip)
+        && std::isfinite(eye.x) && std::isfinite(eye.y) && std::isfinite(eye.z)
+        && IsScreenSized(DepthCopy.Get(), depthDesc)
+        && SUCCEEDED(ctx->QueryInterface(IID_PPV_ARGS(&ctx1)))
+        && PreviousScene.Ensure(ctx, DepthCopy.Get(), DepthCopyView.Get());
+    tq_aa::Reprojection projection{};
+    const bool reuse = save && PreviousScene.Project(WorldToClip, eye, SunFrame, now, projection);
+    {
+        tq_aa::ScopedSceneInputs inputs;
+        if (reuse)
+            inputs.Bind(ctx1.Get(), PreviousScene, DepthCopyView.Get(), projection);
+        ctx->PSSetShader(reuse ? TemporalAA.Get() : SceneAA.Get(), nullptr, 0);
+        draw();
+        ctx->PSSetShader(native.Get(), nullptr, 0);
+    }
+    if (save)
+        PreviousScene.Save(ctx, CurrentTarget, DepthCopy.Get(), WorldToClip, eye, SunFrame, now);
+    else
+        PreviousScene.frame = 0;
     if (capture::State == capture::Phase::Capturing && capture::Log)
-        fprintf(capture::Log, "--- scene anti-aliasing at draw %u before UI\n", capture::DrawIndex);
+        fprintf(capture::Log, "--- scene anti-aliasing at draw %u before UI, %s\n", capture::DrawIndex,
+            reuse ? "temporal" : save ? "new history" : "spatial only");
     return true;
 }
 

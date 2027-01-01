@@ -36,7 +36,8 @@ struct Sequence
 };
 
 // Spatial edge reconstruction during the existing color copy. Match the game's interpolant
-// registers, mip selector, clipping test and alpha. Avoid any dependency on motion/history or UI depth.
+// registers, mip selector, clipping test and alpha. Temporal resolve is an optional, separate
+// compilation of the same pass, using the opaque world depth collected before UI composition.
 constexpr const char *Shader = R"(
 cbuffer CopyConstants : register(b0) { uint4 CopyMip; };
 cbuffer FrameConstants : register(b1) { float4 Frame[9]; };
@@ -78,30 +79,18 @@ float EndDelta(int2 p, int2 across, int2 limit, float middle)
     return 0.5 * Intensity(ReadScene(p, limit) + ReadScene(p + across, limit)) - middle;
 }
 
-float4 ps_main(Interpolants input) : SV_Target
+float3 SpatialEdge(int2 p, int2 limit, float3 center, float3 left, float3 right, float3 up, float3 down, float distant)
 {
-    if (Frame[7].x > 0.5 && dot(input.clipPosition, Frame[8]) < 0)
-        discard;
-    float4 original = Scene.SampleLevel(SceneSampler, input.uv.xy, CopyMip.x);
-    uint width, height;
-    Scene.GetDimensions(width, height);
-    int2 limit = int2(width, height) - 1;
-    int2 p = int2(input.position.xy);
-    // Reject transformed/cropped blits. Only a 1:1 full-screen copy can use this pixel grid.
-    if (CopyMip.x != 0 || any(abs(input.uv.xy * float2(width, height) - input.position.xy) > 0.1))
-        return original;
-
     const int2 X = int2(1, 0), Y = int2(0, 1);
-    float3 left = ReadScene(p-X, limit), right = ReadScene(p+X, limit);
-    float3 up = ReadScene(p-Y, limit), down = ReadScene(p+Y, limit);
-    float c = Intensity(original.rgb), w = Intensity(left), e = Intensity(right);
+    float c = Intensity(center), w = Intensity(left), e = Intensity(right);
     float n = Intensity(up), s = Intensity(down);
     float high = max(c, max(max(n,s), max(w,e)));
     float low = min(c, min(min(n,s), min(w,e)));
     float contrast = high - low;
-    float threshold = max(0.035, 0.14 * high);
-    [branch] if (contrast < threshold)
-        return original;
+    // A step in the Harbor after dark often spans only 5-9 display levels.
+    float threshold = lerp(max(0.035, 0.14 * high), max(3.25 / 255, 0.075 * high), distant);
+    if (contrast < threshold)
+        return center;
 
     float nw = Intensity(ReadScene(p-X-Y,limit)), ne = Intensity(ReadScene(p+X-Y,limit));
     float sw = Intensity(ReadScene(p-X+Y,limit)), se = Intensity(ReadScene(p+X+Y,limit));
@@ -112,8 +101,8 @@ float4 ps_main(Interpolants input) : SV_Target
     bool negative = abs(c-minus) >= abs(c-plus);
     float other = negative ? minus : plus;
     float gradient = abs(other-c);
-    if (gradient < 0.4 * contrast)
-        return original;
+    if (gradient < 0.35 * contrast)
+        return center;
     int2 along = horizontal ? X : Y;
     int2 across = (horizontal ? Y : X) * (negative ? -1 : 1);
     float middle = 0.5*(c+other);
@@ -143,9 +132,107 @@ float4 ps_main(Interpolants input) : SV_Target
     // Limit their coverage so one-pixel features survive, even on a very bright backdrop.
     float curvature = abs((n+s+w+e)*0.25 - c) / contrast;
     float small = 0.25 * smoothstep(0.22, 0.65, curvature);
-    float weight = min(0.4, max(corner, small)) * smoothstep(threshold, 2*threshold, contrast);
+    float weight = min(0.4, max(corner, small)) * smoothstep(threshold, 1.8*threshold, contrast);
     float3 adjacent = horizontal ? (negative ? up : down) : (negative ? left : right);
-    return float4(lerp(original.rgb, adjacent, weight), original.a);
+    return lerp(center, adjacent, weight);
+}
+
+#ifdef TQ_TEMPORAL
+Texture2D<float> CurrentDepth : register(t8);
+Texture2D<float> PriorDepth : register(t9);
+Texture2D<float4> PriorScene : register(t10);
+cbuffer HistoryConstants : register(b4)
+{
+    row_major float4x4 InverseCurrent;
+    row_major float4x4 Previous;
+    float4 CameraMoved;
+};
+
+float3 ResolveHistory(int2 p, float2 size, float3 current, float3 lo, float3 hi)
+{
+    float depth = CurrentDepth.Load(int3(p, 0));
+    if (depth >= 1 || depth <= 0 || CameraMoved.w == 0)
+        return current;
+    float2 pixel = p + 0.5;
+    float4 clip = float4(pixel / size * float2(2,-2) + float2(-1,1), depth, 1);
+    float4 local = mul(InverseCurrent, clip);
+    // Keep the player and nearby objects spatial-only. The game supplies no object velocities.
+    [branch] if (local.w <= 0 || local.w >= 1.0 / 10)
+        return current;
+    float3 world = local.xyz / local.w;
+    float4 prior = mul(Previous, float4(world + CameraMoved.xyz, 1));
+    if (prior.w <= 0 || prior.z <= 0 || prior.z >= prior.w)
+        return current;
+    float2 pixelBefore = (prior.xy / prior.w * float2(0.5,-0.5) + 0.5) * size;
+    float motion = length(pixelBefore - pixel);
+    [branch] if (any(pixelBefore < 0.5) || any(pixelBefore >= size - 0.5) || motion >= 96)
+        return current;
+
+    // Bilinear history with independent visibility for each tap. A foreground rail must
+    // never acquire the wall colour behind it just because the sample straddles a silhouette.
+    float2 grid = pixelBefore - 0.5;
+    int2 base = int2(floor(grid));
+    float2 f = frac(grid);
+    float3 history = 0;
+    float confidence = 0;
+    float expected = prior.z / prior.w;
+    float scale = prior.w / max(abs(Previous[2][3]), 0.0001);
+    [unroll] for (int j = 0; j < 4; ++j)
+    {
+        int2 offset = int2(j & 1, j >> 1);
+        int3 q = int3(base + offset, 0);
+        float z = PriorDepth.Load(q);
+        float delta = abs(z - expected) * scale;
+        float2 w = lerp(1-f, f, float2(offset));
+        float tap = (z > 0 && z < 1) ? w.x*w.y * (1-smoothstep(0.003,0.015,delta)) : 0;
+        history += PriorScene.Load(q).rgb * tap;
+        confidence += tap;
+    }
+    if (confidence < 0.06)
+        return current;
+    history /= confidence;
+    // Bound the colour to the current neighbourhood, and reject lighting cuts or
+    // moving objects with no motion vectors even when they have similar depth.
+    float3 clipped = clamp(history, lo, hi);
+    float3 excess = abs(history - clipped);
+    float mismatch = max(excess.x, max(excess.y, excess.z));
+    float weight = 0.72 * smoothstep(10,24,1/local.w) * smoothstep(0.06,0.7,confidence)
+        * (1-smoothstep(40,96,motion)) * (1-smoothstep(0.018,0.075,mismatch));
+    return lerp(current, clipped, weight);
+}
+#endif
+
+float4 ps_main(Interpolants input) : SV_Target
+{
+    if (Frame[7].x > 0.5 && dot(input.clipPosition, Frame[8]) < 0)
+        discard;
+    float4 original = Scene.SampleLevel(SceneSampler, input.uv.xy, CopyMip.x);
+    uint width, height;
+    Scene.GetDimensions(width, height);
+    float2 size = float2(width, height);
+    int2 limit = int2(width, height) - 1;
+    int2 p = int2(input.position.xy);
+    if (CopyMip.x != 0 || any(abs(input.uv.xy * size - input.position.xy) > 0.1))
+        return original;
+    const int2 X = int2(1, 0), Y = int2(0, 1);
+    float3 left = ReadScene(p-X, limit), right = ReadScene(p+X, limit);
+    float3 up = ReadScene(p-Y, limit), down = ReadScene(p+Y, limit);
+    float distant = 1;
+#ifdef TQ_TEMPORAL
+    // Keep the original contrast threshold up close. A D24 value has to be
+    // unprojected first because a unit of device depth is not a unit of distance.
+    float z = CurrentDepth.Load(int3(p, 0));
+    float4 clip = float4(input.position.xy / size * float2(2,-2) + float2(-1,1), z, 1);
+    float inverseDistance = dot(InverseCurrent[3], clip);
+    distant = smoothstep(12, 25, rcp(max(inverseDistance, 0.00001)));
+#endif
+    float3 color = SpatialEdge(p, limit, original.rgb, left, right, up, down, distant);
+#ifdef TQ_TEMPORAL
+    float3 lo = min(original.rgb, min(min(left, right), min(up, down)));
+    float3 hi = max(original.rgb, max(max(left, right), max(up, down)));
+    color = ResolveHistory(p, size, color, lo, hi);
+#endif
+    return float4(color, original.a);
 }
 )";
 } // namespace tq_aa

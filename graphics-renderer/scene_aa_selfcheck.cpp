@@ -159,6 +159,7 @@ struct Test
         HR(device->CreateDepthStencilState(&desc, &off), "depth off");
         ctx->OMSetDepthStencilState(off.Get(), 0);
         int draws = 0;
+        bool wasTemporal = false;
         auto attempt = [&](int i, bool indexed = false, bool partial = false) {
             auto *view = i ? rtv.Get() : other.Get();
             ctx->OMSetRenderTargets(1, &view, z[i].Get());
@@ -169,6 +170,9 @@ struct Test
             shadowmaps::BoundDraw bound{ctx.Get(), {indexed, 3, 1, 0, 0, 0}};
             bool handled = TrySceneAA(bound, [&] {
                 ++draws;
+                ComPtr<ID3D11PixelShader> active;
+                ctx->PSGetShader(&active, nullptr, nullptr);
+                wasTemporal = active && active.Get() == TemporalAA.Get();
                 ctx->Draw(3, 0);
             });
             ComPtr<ID3D11PixelShader> ps;
@@ -196,6 +200,65 @@ struct Test
         Check(!attempt(0) && !attempt(0) && attempt(1), "only second distinct full copy");
         Check(!attempt(0) && !attempt(1) && draws == 1, "no HUD reapply");
         std::puts("PASS scene dispatch, disabled, capture, partial, interleaved, reset, once and restore");
+        Check(TemporalAA && !wasTemporal, "spatial fallback without world depth");
+
+        // The following frame has a camera, valid D24, and occupied slots that must survive AA.
+        ComPtr<ID3D11DeviceContext1> ctx1;
+        HR(ctx.As(&ctx1), "D3D11.1 context");
+        auto gameConstants = Buffer(std::array<Row, 32>{});
+        const UINT first = 16, count = 16;
+        ctx1->PSSetConstantBuffers1(4, 1, gameConstants.GetAddressOf(), &first, &count);
+        ComPtr<ID3D11ShaderResourceView> gameInput;
+        ctx->PSGetShaderResources(0, 1, &gameInput);
+        ID3D11ShaderResourceView *gameViews[] = {gameInput.Get(), nullptr, gameInput.Get()};
+        ctx->PSSetShaderResources(8, 3, gameViews);
+        td.Format = DXGI_FORMAT_R24G8_TYPELESS;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        std::vector<uint32_t> pixels(W * H, 0x7fff9999u);
+        D3D11_SUBRESOURCE_DATA data{pixels.data(), W * sizeof(uint32_t), 0};
+        HR(device->CreateTexture2D(&td, &data, &DepthCopy), "depth copy");
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+        sd.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+        sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        sd.Texture2D.MipLevels = 1;
+        HR(device->CreateShaderResourceView(DepthCopy.Get(), &sd, &DepthCopyView), "depth SRV");
+        shadowmaps::CameraFound = shadowmaps::CurrentFrame.CameraKnown = true;
+        shadowmaps::Camera = {899, -20, 33};
+        auto frame = [&](bool expected, bool ordinary = true) {
+            ++SunFrame;
+            StartScene(ordinary);
+            WorldToClip = DirectX::XMMatrixSet(1,0,0,0, 0,2,0,0, 0,0,1,-.1f, 0,0,1,0);
+            WorldToClipKnown = Processed = DepthCopied = true;
+            Check(!attempt(0) && attempt(1) && wasTemporal == expected, "temporal eligibility");
+            Check(PreviousScene.frame == SunFrame, "frame identity");
+            UINT offset = 0, size = 0;
+            ComPtr<ID3D11Buffer> saved;
+            ctx1->PSGetConstantBuffers1(4, 1, &saved, &offset, &size);
+            Check(saved.Get() == gameConstants.Get() && offset == first && size == count, "restore game CB slice");
+            for (UINT j=0; j<3; ++j)
+            {
+                ComPtr<ID3D11ShaderResourceView> view;
+                ctx->PSGetShaderResources(8+j, 1, &view);
+                Check(view.Get() == gameViews[j], "restore texture slots");
+            }
+        };
+        frame(false);
+        frame(true);
+        ++SunFrame;
+        frame(false);
+        shadowmaps::Camera.x += 10;
+        frame(false);
+        PreviousScene.time -= std::chrono::milliseconds(500);
+        frame(false);
+        frame(true);
+        frame(false, false);
+        SuspendScene(true);
+        Check(!PreviousScene.frame, "master suspend clears temporal frame");
+        frame(false);
+        frame(true);
+        ReleaseLightBuffer();
+        Check(!PreviousScene.frame && !PreviousScene.color && !PreviousScene.depth, "release temporal allocations");
+        std::puts("PASS temporal dispatch, skipped frame, camera cut, timeout, scene reset, suspend and slot restoration");
     }
 
     Image Draw(const Image &scene, bool useAA, int linear, bool clipping = false, bool mip = false, bool crop = false,
