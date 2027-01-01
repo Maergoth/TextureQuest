@@ -45,6 +45,9 @@ static void Scenario(ID3D11Device* dev, UINT duration, int problem)
     Require(SUCCEEDED(dev->CreateBuffer(&bd,nullptr,&projected)),"projected shadow resource");
     projected_shadows::Buffer=projected;
     const auto epoch=particle_emission::Epoch;
+    shadowmaps::ShadowSlots.emplace_back();
+    particle_emission::Frame.ledger.Begin(77,epoch);
+    particle_emission::Frame.busy=true;
     std::vector<particle_field_policy::Cell> cells(4);
     for(int i=0;i<4;++i) {
         auto& c=cells[i];c.key={i,0,0};c.power={0.3,0.4,0.5};c.weight=1;c.mx=4.0*i;
@@ -58,6 +61,8 @@ static void Scenario(ID3D11Device* dev, UINT duration, int problem)
     Require(hold.Begin(handle,settings,lightbuffer::CanCompareLights()),"enter comparison");
     Managed.Commit(false);
     shadows::CommitWorldWork(0,true,pauseAt);
+    Require(!particle_emission::Frame.ledger.CanPublish(epoch,0.01),"stale packet rejected");
+    particle_emission::Frame.busy=false;
     Require(!Work.Tracking()&&!Work.Point()&&!Managed.Enabled(),"disabled draws");
     Require(!shadowmaps::MovingMapUsed[1]&&!shadowmaps::particle_moving::Maps[0].valid,"moving maps invalidated");
     Require(shadowmaps::Lights.size()==1 && lightbuffer::LightBuffer==target,"original mode hold");
@@ -87,8 +92,25 @@ static void Scenario(ID3D11Device* dev, UINT duration, int problem)
                 shadowmaps::Lights.at(17).CasterKeys.contains(11) && glow::Emitters.contains(21),"light and caster history");
         Require(particle_emission::Epoch==epoch&&particle_emission::Retained.Size()==4,"retained particles");
         Require(projected_shadows::Buffer==projected,"reused projected shadow resources");
+        Require(shadowmaps::ShadowSlots.size()==1,"retained shadow map slot");
         Require(particle_emission::Retained.Keys(epoch,particle_emission::Seconds(resumeAt)).size()==4,"retained on resume");
-        Require(particle_emission::Retained.Keys(epoch,particle_emission::Seconds(resumeAt+std::chrono::seconds(3))).empty(),"active expiry");
+        auto now=resumeAt;
+        if(!problem && duration==6136) {
+            for(int toggle=0;toggle<32;++toggle) {
+                now+=std::chrono::milliseconds(25);
+                Require(hold.Begin(handle,settings,true),"repeat pause");
+                shadows::CommitWorldWork(0,true,now);
+                now+=std::chrono::seconds(30);
+                observe();
+                Require(hold.Advance(handle,settings,true,true,loading)==Decision::Resume,"repeat resume");
+                shadows::CommitWorldWork(PointWork|SunWork|AOWork,true,now);
+                Require(shadowmaps::ShadowSlots.size()==1 && shadowmaps::Lights.at(17).BuiltFrame==77 &&
+                    projected_shadows::Buffer==projected && particle_emission::Retained.Keys(epoch,particle_emission::Seconds(now)).size()==4,
+                    "repeat retained resources");
+            }
+            Require(std::abs(particle_emission::Seconds(now)-10.8)<0.00001,"only active time accumulates");
+        }
+        Require(particle_emission::Retained.Keys(epoch,particle_emission::Seconds(now+std::chrono::seconds(3))).empty(),"active expiry");
     } else {
         Require(shadowmaps::Lights.empty()&&shadowmaps::Casters.empty()&&glow::Emitters.empty()&&
             particle_emission::Retained.Size()==0&&particle_emission::Epoch!=epoch&&!lightbuffer::LightBuffer&&
