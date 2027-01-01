@@ -2129,6 +2129,9 @@ static void FindMovingMeshes(const Frame &frame, const XMFLOAT4 *records, const 
         if (MovingMeshes.contains(meshKey) && ++StillSightings[meshKey] >= STILL_SIGHTINGS)
         {
             MovingMeshes.erase(meshKey);
+            // The static cache now owns this mesh, including any exclusions
+            // for a lamp's own housing. Retire its last moving pose as well.
+            HeldMeshes.erase(meshKey);
             StillSightings.erase(meshKey);
         }
     }
@@ -3142,6 +3145,14 @@ static void HoldMovingMeshes()
 
     for (auto held = HeldMeshes.begin(); held != HeldMeshes.end();)
     {
+        // Moving draws are collected before FindMovingMeshes runs. A final
+        // draw from the transition frame can recreate a just-retired entry.
+        // Never replay a static caster through the moving shadow maps.
+        if (!MovingMeshes.contains(held->first))
+        {
+            held = HeldMeshes.erase(held);
+            continue;
+        }
         HeldMesh &mesh = held->second;
         // drawn this frame, or drawn but lit by no lamp, which keeps it for when it is
         if (mesh.LastDrawn == FrameNumber || DrawnMeshes.contains(held->first))
