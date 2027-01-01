@@ -12,6 +12,8 @@ Keep EQ2’s original lighting or add new lights, shadows and anti-aliasing.
 
 [![Download TextureQuest for Windows (64-bit ZIP installer)](docs/images/download-windows.svg)][windows-installer]
 
+[![Installer downloads and estimated update checks. How are these counted?](https://raw.githubusercontent.com/Maergoth/TextureQuest/readme-stats/usage.svg)](#updates)
+
 [Install](#download-and-install) · [Before and after](docs/GALLERY.md) · [Graphics](#graphics-setup) · [Update or repair](#updates) · [What’s new](CHANGELOG.md)
 
 </div>
@@ -64,6 +66,8 @@ Close EQ2 first. **Update TextureQuest** verifies the download and restarts the 
 | Remove the add-on and keep saved textures | **Uninstall TextureQuest…** |
 
 The launcher clears temporary app copies after a successful restart. It also checks for completed updates left by older versions. If an update fails, keep the recovery files.
+
+**How are the counters calculated?** GitHub counts downloads of the installer ZIP across public releases. We estimate update checks from downloads of the file the launcher reads at startup and when you choose **Check for updates**. The totals refresh periodically and can include repeat checks, manual downloads and tests. They don’t measure individual players or completed installs.
 
 <details>
 <summary><strong>Troubleshooting and compatibility</strong></summary>
