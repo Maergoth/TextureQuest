@@ -186,10 +186,14 @@ class DDSStore:
         need(sum(r['bytes'] for r in rows) == prepared['object_bytes'], 'DDS roster byte accounting')
         return rows
 
-    def verify(self, prepared, full=True):
+    def verify(self, prepared, full=True, *, overall=None, pause=None):
         need(prepared.get('schema') == 'texturequest-loose-dds-prepared-v1', 'Unsupported DDS preparation')
         need(core._plain(prepared['object_root']) == self.objects, 'DDS root changed')
-        for obj in self.object_rows(prepared):
+        rows = self.object_rows(prepared)
+        for checked, obj in enumerate(rows):
+            if overall is not None and checked % 64 == 0:
+                check_pause(pause)
+                overall('Checking final files', checked, len(rows), checked, len(rows))
             need(obj['entry'] == 'dds/' + obj['sha256'] + '.dds' and
                  re.fullmatch('[a-f0-9]{64}', obj['sha256']) is not None, 'DDS prepared path changed')
             path = core._plain(self.objects / obj['entry'], self.objects)
@@ -202,6 +206,9 @@ class DDSStore:
             need(path.is_file() and path.stat().st_size == obj['bytes'], 'Saved DDS missing: ' + obj['sha256'])
             if full:
                 pin_file(path, obj)
+        if overall is not None:
+            check_pause(pause)
+            overall('Checking final files', len(rows), len(rows), len(rows), len(rows))
         map_path = core._plain(prepared['map']['path'], self.base)
         pin_file(map_path, prepared['map'])
         raw = map_path.read_bytes()

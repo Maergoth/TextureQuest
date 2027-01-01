@@ -60,7 +60,8 @@ def write_map(version, digest, objects, stocks, rows):
     return header + b''.join(files + archives + packed) + strings
 
 
-def build(game, index, selected, aliases, object_root, digest, progress=lambda _: None, pause=None, *, native_recipes=()):
+def build(game, index, selected, aliases, object_root, digest, progress=lambda _: None, pause=None, *,
+          native_recipes=(), overall=lambda *_: None):
     object_root, game = core._plain(object_root), core._plain(game)
     choices = {group_key(row): row for row in selected}
     native = {group_key(row) for row in native_recipes}
@@ -77,7 +78,8 @@ def build(game, index, selected, aliases, object_root, digest, progress=lambda _
     mapped, pending, stocks, key_groups = {}, [], [], {}
     for number, (owner, rows) in enumerate(sorted(by_owner.items()), 1):
         check_pause(pause)
-        progress(f'Matching stock textures {number}/{len(by_owner)}: {owner}')
+        progress(f'Matching game textures in {owner}')
+        overall('Matching game textures',number-1,len(by_owner),number-1,len(by_owner))
         path = core._plain(game / 'paks' / core._name(owner), game)
         if not path.is_file():
             pending.append(dict(owner=owner, reason='stock-archive-missing'))
@@ -129,6 +131,7 @@ def build(game, index, selected, aliases, object_root, digest, progress=lambda _
                                    file=file_ids[obj['sha256']], pixel_bytes=target['target']['mip_bytes'],
                                    stock=stock_id, member=stock_name)
                 key_groups.setdefault((content, tuple(layout)), []).append(key)
+    overall('Matching game textures',len(by_owner),len(by_owner),len(by_owner),len(by_owner))
     # Layout is part of runtime matching. Only a true key collision within the
     # same layout is unsafe; equal bytes in different layouts remain distinct.
     for keys in key_groups.values():

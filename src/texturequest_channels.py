@@ -405,6 +405,7 @@ class ChannelStore(DDSStore):
             workers=ThreadPoolExecutor(max_workers=1)
             active=None;checked=len(native_ids)
             try:
+                overall('Checking saved textures',checked,total,checked,total)
                 for name,chunk in chunks.items():
                     check_pause(pause)
                     required=[]
@@ -430,6 +431,8 @@ class ChannelStore(DDSStore):
                             ready.append(row)
                         else:required.append(row)
                         checked+=1
+                        if checked % 32 == 0:
+                            overall('Checking saved textures',checked,total,checked,total)
                     overall('Checking saved textures',checked,total,checked,total)
                     if not required:continue
                     if active is not None:
@@ -453,9 +456,10 @@ class ChannelStore(DDSStore):
                 workers.shutdown(wait=True,cancel_futures=True)
             check_pause(pause);need(not in_use(),'Close EQ2 before activating texture updates.')
             need(ready,'No compatible local game sources were found. Patch EQ2 to stock, then try again.')
+            overall('Matching game textures',0,0,0,0)
             local=project(index,ready)
             raw,coverage=loose_map.build(game,local,ready,index['aliases'],self.objects,core._digest(source),progress,pause,
-                                        native_recipes=native_recipes)
+                                        native_recipes=native_recipes, overall=overall)
             coverage['pending'].extend(pending)
             coverage['selected_groups']=len(recipes)
             native_count=len(coverage.get('native_groups', ()))
@@ -473,7 +477,7 @@ class ChannelStore(DDSStore):
             if packed_maps:
                 value.update(packed_maps=self._metadata(packed_maps), packed_count=len(packed_maps),
                              stored_bytes=sum(packed_maps.get(o['sha256'],o)['bytes'] for o in objects))
-            self.verify(value,full=False)
+            self.verify(value,full=False,overall=overall,pause=pause)
             self._commit(pointer,value)
             progress('Textures ready.' if not coverage['pending_groups'] else str(coverage['pending_groups'])+' changed or missing source groups stay original; details saved in the coverage report.')
             return value

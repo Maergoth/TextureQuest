@@ -20,6 +20,12 @@ TextureQuest is a community texture pack for **EverQuest II Origins**. Its aim i
 
 The pack covers **40,978 texture names**, mostly at **1K or 2K**, with selected large creatures and heavily stretched surfaces at **4K**. Some names share the same texture. It covers equipment, characters, creatures and environments. The pack keeps the game's models and animations. Optional Graphical Effects below change lighting. Some fine detail is newly generated, and results vary by texture.
 
+## 1.13.33 Texture setup progress
+
+The launcher shows the current stage, file counts and elapsed time. A second window on the same data folder can follow the active update. Use the first window to pause. GitHub connections now use Windows certificate verification.
+
+If an older version cannot reach GitHub, use the green download button above. Close EQ2 and TextureQuest, extract the installer over your portable app and keep the existing `data` folder.
+
 ## 1.13.32 Ceremonial Tunic of Marr and compressed maps
 
 Texture pack **1.3.6** gives the Ceremonial Tunic of Marr deeper relief and cleaner highlights. Its three custom 2K maps total **11 MB** of new texture downloads for players on 1.3.5. Righteousness keeps its sharpened detail.

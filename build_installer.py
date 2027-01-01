@@ -211,7 +211,7 @@ def main():
     licenses = folder / "licenses"
     licenses.mkdir(exist_ok=True)
     versions = {}
-    for name in ("psutil", "xxhash", "numpy", "Pillow", "opencv-python-headless", "pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "pywin32-ctypes"):
+    for name in ("psutil", "truststore", "xxhash", "numpy", "Pillow", "opencv-python-headless", "pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "pywin32-ctypes"):
         dist = importlib.metadata.distribution(name)
         versions[name] = dist.version
         for item in dist.files or []:
