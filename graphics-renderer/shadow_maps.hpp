@@ -1981,7 +1981,7 @@ static bool IsWrittenWithin(const Geometry &mesh, uint64_t frames)
 
 static void OnMapBuffer(device *, resource buffer, uint64_t, uint64_t, map_access access, void **)
 {
-    if (!tq_world::Work.Point())return;
+    if (!tq_world::Work.Point() && !tq_world::Comparison.Active())return;
     const shadowmaps::CpuScope scope(shadowmaps::BindCpu);
     if (access == map_access::write_only || access == map_access::write_discard)
         NoteBufferWrite(buffer.handle);
@@ -1989,7 +1989,7 @@ static void OnMapBuffer(device *, resource buffer, uint64_t, uint64_t, map_acces
 
 static bool OnUpdateBuffer(device *, const void *, resource buffer, uint64_t, uint64_t)
 {
-    if(!tq_world::Work.Point())return false;
+    if(!tq_world::Work.Point() && !tq_world::Comparison.Active())return false;
     const shadowmaps::CpuScope scope(shadowmaps::BindCpu);
     NoteBufferWrite(buffer.handle);
     return false;

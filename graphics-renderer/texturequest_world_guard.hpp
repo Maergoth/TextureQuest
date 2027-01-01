@@ -1,6 +1,7 @@
 #pragma once
 #include "texturequest_world_master.hpp"
 #include "world_work_policy.hpp"
+#include "lighting_comparison.hpp"
 #include <type_traits>
 namespace tq_world {
 inline bool Accept(reshade::api::device*dev) {
@@ -21,7 +22,9 @@ template<auto Fn,bool PointOnly=false>struct WorkGuard;
 template<bool PointOnly,class R,class First,class...Rest,R(*Fn)(First,Rest...)>
 struct WorkGuard<Fn,PointOnly> {
     static R Call(First first,Rest...rest){
-        if(!(PointOnly?Work.Point():Work.Tracking())){
+        // Only resource invalidation callbacks use PointOnly. They must still
+        // see writes during a short comparison. Draws stay fully disabled.
+        if(!(PointOnly?(Work.Point()||Comparison.Active()):Work.Tracking())){
             if constexpr(!std::is_void_v<R>)return R{};else return;
         }
         return Guard<Fn>::Call(first,rest...);

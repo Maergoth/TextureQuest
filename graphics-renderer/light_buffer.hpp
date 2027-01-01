@@ -3313,9 +3313,12 @@ static void OnPresent(command_queue *, swapchain *chain, const rect *, const rec
     StartScene(true);
 }
 
-static void SuspendScene()
+static void SuspendScene(bool keepPointHistory=false)
 {
-    ReleaseLightBuffer();
+    if(keepPointHistory) {
+        ResetSunHistory();
+        LightBufferDepth.Reset();
+    } else ReleaseLightBuffer();
     tq_sun::ResetConstants();
     CurrentTarget=nullptr;CurrentDepth=nullptr;ScreenTarget=false;
     FrameTargets.clear();LightBufferDrawn=false;SunMasterActive=false;
@@ -3324,12 +3327,35 @@ static void SuspendScene()
     ThisFrame={};StartScene();
 }
 
+static bool CanCompareLights()
+{
+    if(!LightBuffer || !HistoryCount || !shadowmaps::LastCameraKnown ||
+        shadowmaps::FramesWithoutCamera || shadowmaps::CreateFailed || CreateFailed) return false;
+    const auto &last=History[(HistoryCount-1)%HISTORY_FRAMES];
+    return last.Drawn && last.WorldToClipKnown && last.LightBuffer==LightBuffer.Get() &&
+        !last.LightBufferReleased && !last.LightBufferSet;
+}
+
+// Observe only the identity of the native target during Original. Never
+// record draws, modify bindings or run lighting passes in this branch.
+static void TrackTargets(command_list *cmd, uint32_t count, const resource_view *targets, resource_view depth)
+{
+    if(tq_world::Work.Tracking()) {
+        tq_world::Guard<&OnBindRenderTargets>::Call(cmd,count,targets,depth);
+        return;
+    }
+    if(!tq_world::Comparison.Active() || !count || !targets || !targets[0].handle ||
+        !tq_world::Accept(cmd)) return;
+    ComPtr<ID3D11Resource> bound;
+    tq_world::Comparison.Observe(reinterpret_cast<uintptr_t>(GetResource(targets[0].handle,bound)));
+}
+
 static void Register()
 {
     reshade::register_event<reshade::addon_event::init_pipeline>(&tq_world::Guard<&OnInitPipeline>::Call);
     reshade::register_event<reshade::addon_event::destroy_device>(&tq_world::Guard<&OnDestroyDevice>::Call);
     reshade::register_event<reshade::addon_event::destroy_resource>(&tq_world::Guard<&OnDestroyResource>::Call);
-    reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(&tq_world::WorkGuard<&OnBindRenderTargets>::Call);
+    reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(&TrackTargets);
     reshade::register_event<reshade::addon_event::present>(&tq_world::Guard<&OnPresent>::Call);
 }
 }

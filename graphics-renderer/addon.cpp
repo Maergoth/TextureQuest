@@ -412,12 +412,12 @@ static bool TQApplySamplerStage(device*api,ID3D11Device*dev,ID3D11DeviceContext*
     }
     return ok;
 }
-static uint64_t TQLightingSettingsIdentity()
+static uint64_t TQLightingSettingsIdentity(bool compare=false)
 {
     uint64_t hash = 0xcbf29ce484222325ull;
     const auto add = [&](uint64_t value) { hash = (hash ^ value) * 0x100000001b3ull; };
     const auto real = [&](float value) { add(std::bit_cast<uint32_t>(value)); };
-    add(tq_world::Managed.Requested()); add(shadows::Enabled.load());
+    add(compare || tq_world::Managed.Requested()); add(shadows::Enabled.load());
     add(AnisotropyEnabled.load()); add(BilinearEnabled.load()); add(shadows::OwnLampShaders.load());
     add(shadowmaps::LightLimit.load()); add(shadowmaps::ParticleShadowLimit.load());
     add(shadowmaps::MovingShadows.load()); add(shadowmaps::LegacyPointSoftness.load());
@@ -446,15 +446,33 @@ static void TQWorldBoundary(command_queue*queue,swapchain*,const rect*,const rec
     static std::uint32_t lastFiltering=0;
     const std::uint32_t filtering=(wanted&&AnisotropyEnabled?1u:0u)|(wanted&&BilinearEnabled?2u:0u);
     const auto work=tq_world::WorldMask(shadows::SelectedWorldFeatures(),wanted,capture::State==capture::Phase::Capturing);
+    bool keepLights=false;
+    if(tq_world::Comparison.Active()) {
+        const auto decision=tq_world::Comparison.Advance(
+            reinterpret_cast<uintptr_t>(lightbuffer::LightBuffer.Get()),TQLightingSettingsIdentity(true),
+            GetTickCount64(),wanted,!(work&tq_world::CaptureWork) && (!wanted || (work&tq_world::PointWork)));
+        if(decision==tq_world::LightingComparison::Decision::Discard) {
+            lightbuffer::SuspendScene();
+            shadows::SuspendPointScene();
+            reshade::log::message(reshade::log::level::info,"Lighting comparison expired or scene changed; rebuilding");
+        } else if(decision==tq_world::LightingComparison::Decision::Resume) {
+            keepLights=true;
+            reshade::log::message(reshade::log::level::info,"Lighting comparison resumed with existing light sources and static shadows");
+        }
+    }
     if(wanted==was&&!samplerRetry&&filtering==lastFiltering&&work==tq_world::Work.Mask())return;
     auto*ctx=reinterpret_cast<ID3D11DeviceContext*>(queue->get_native());
     if(!ctx||ctx->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return;
     Microsoft::WRL::ComPtr<ID3D11Device>dev;ctx->GetDevice(&dev);
     // The next-frame render gate changes here only. Requested upstream choices
     // are never overwritten or persisted by this master control.
+    if(was && !wanted && !work && tq_world::Work.Point() && !(tq_world::Work.Mask()&tq_world::CaptureWork)) {
+        keepLights=tq_world::Comparison.Begin(reinterpret_cast<uintptr_t>(lightbuffer::LightBuffer.Get()),
+            TQLightingSettingsIdentity(true),GetTickCount64(),lightbuffer::CanCompareLights());
+    }
     tq_world::Managed.Commit(wanted);
     const bool startTracking=!tq_world::Work.Tracking()&&work!=0;
-    shadows::CommitWorldWork(work);
+    shadows::CommitWorldWork(work,keepLights);
     if(startTracking)capture::RefreshBindings(ctx);
     if(wanted==was&&!samplerRetry&&filtering==lastFiltering)return;
     const bool restore=filtering!=lastFiltering||!wanted||samplerRetry;
@@ -473,10 +491,19 @@ static void TQWorldBoundary(command_queue*queue,swapchain*,const rect*,const rec
     if(wanted)apply(true);
     TQSamplerBoundary=false;
     samplerRetry=!ok;
-    if(wanted&&!was)shadowmaps::RebuildAll();
+    if(wanted&&!was&&!keepLights)shadowmaps::RebuildAll();
     if(!ok)reshade::log::message(reshade::log::level::error,"TextureQuest world sampler transition could not restore every original descriptor");
 }
-static void TQWorldDeviceReleased(device*dev){lighting_diagnostics::Release();tq_world::Work.Clear();tq_world::Managed.Release(dev->get_native());}
+static void TQWorldDeviceReleased(device*dev)
+{
+    tq_world::Comparison.Cancel();
+    // A very short session can lose its last device before the shader
+    // compiler finishes. Drain here, outside DLL detach and the loader lock.
+    if(shadows::CompiledShaders.valid())shadows::CompiledShaders.wait();
+    lighting_diagnostics::Release();
+    tq_world::Work.Clear();
+    tq_world::Managed.Release(dev->get_native());
+}
 extern "C" __declspec(dllexport) uint32_t TextureQuestWorldGraphicsABI()noexcept{return 1;}
 extern "C" __declspec(dllexport) void TextureQuestSetWorldGraphicsEnabled(uint32_t enabled)noexcept{tq_world::Managed.Request(enabled);}
 extern "C" __declspec(dllexport) void TextureQuestDrawWorldGraphicsAdvanced(effect_runtime*runtime)

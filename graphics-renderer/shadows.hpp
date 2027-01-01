@@ -3648,11 +3648,27 @@ static void SuspendPointScene()
     ReadOnlyDepthStates.clear();
 }
 
-static void CommitWorldWork(std::uint32_t mask)
+static void PausePointScene()
+{
+    // Keep static geometry, slot ownership and measured light sources. A
+    // moving shadow or projected draw from before the pause is never reused.
+    projected_shadows::Reset();
+    for(auto &map:shadowmaps::particle_moving::Maps) map.valid=false;
+    std::fill(std::begin(shadowmaps::MovingMapUsed),std::end(shadowmaps::MovingMapUsed),false);
+    shadowmaps::MovingCasters.clear();shadowmaps::MovingWorlds.clear();
+    shadowmaps::DrawnMeshes.clear();shadowmaps::MovingThisFrame.clear();
+    FrameLamps.clear();KeptDraws.clear();UnsureMeshes.clear();CulledLamps.clear();RememberedFrame=0;
+    AddedMarkFrame=UINT64_MAX;
+}
+
+static void CommitWorldWork(std::uint32_t mask, bool keepPointHistory=false)
 {
     const auto transition=tq_world::Work.Commit(mask);
-    if(transition.ResetScene())lightbuffer::SuspendScene();
-    if(transition.ResetPoint())SuspendPointScene();
+    if(transition.ResetScene())lightbuffer::SuspendScene(keepPointHistory);
+    if(transition.ResetPoint()) {
+        if(keepPointHistory)PausePointScene();
+        else SuspendPointScene();
+    }
     if(transition.TrackingChanged()&&!mask)capture::ClearBindings();
 }
 
