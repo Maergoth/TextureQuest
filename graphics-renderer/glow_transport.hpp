@@ -320,9 +320,10 @@ inline void Unbind(ID3D11DeviceContext *context)
     context->PSSetConstantBuffers(2, 1, &buffer);
 }
 
-inline void Reset()
+inline void Reset(bool keepShaders = false)
 {
-    ReducedShader.Reset(); IndependentShader.Reset(); ListShader.Reset(); Parameters.Reset(); Indices.Reset(); Headers.Reset();
+    if (!keepShaders) { ReducedShader.Reset(); IndependentShader.Reset(); ListShader.Reset(); }
+    Parameters.Reset(); Indices.Reset(); Headers.Reset();
     IndexView.Reset(); HeaderView.Reset(); IndexTarget.Reset(); HeaderTarget.Reset();
     TilesX = TilesY = 0; CompileFailed = false; LastUsedLists = false;
 }

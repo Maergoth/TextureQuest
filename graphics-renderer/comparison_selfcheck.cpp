@@ -120,6 +120,100 @@ static void Scenario(ID3D11Device* dev, UINT duration, int problem)
     Managed.Commit(false);Managed.Request(0);
     Require(!hold.Active()&&shadowmaps::Lights.empty(),"teardown");
 }
+static void RotatingHolder(ID3D11Device *dev)
+{
+    using namespace shadowmaps;
+    using DirectX::XMFLOAT3;
+    // Pose and native lamp centre from the Tower. Small synthetic triangles
+    // exercise the real staging buffer, latency checks and holder classifier.
+    const float pose[12]={.762643f,-.17607f,-.589724f,-.15395f,.220452f,.954883f,0,17.9095f,
+        .57461f,-.132659f,.782704f,7.38114f};
+    const XMFLOAT3 local[]={{-1,-1,0},{1,-1,0},{0,1,0},{0,-1,-1},{0,1,0},{0,-1,1}};
+    ComPtr<ID3D11DeviceContext> ctx; dev->GetImmediateContext(&ctx);
+    D3D11_BUFFER_DESC desc{};desc.ByteWidth=sizeof(local);desc.Usage=D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    D3D11_SUBRESOURCE_DATA initial{};initial.pSysMem=local;
+    ComPtr<ID3D11Buffer> staging;
+    Require(SUCCEEDED(dev->CreateBuffer(&desc,&initial,&staging)),"fixture readback");
+    FrameNumber=100;
+    auto &caster=Casters[9];caster.FramesSeen=CONFIRM_FRAMES;
+    auto &lamp=Lights[66];lamp.Position={.003f,18.199f,7.570f};lamp.Radius=17.73f;
+    lamp.CasterKeys.insert(9);
+    caster.BoundsAskedFrame=FrameNumber-1;
+    std::copy_n(WORLD_IDENTITY,12,caster.World);
+    ParticleCasterTransformChanged(caster);
+    caster.World[3]=.01f;
+    Require(ParticleCasterTransformChanged(caster),"fixture first motion");
+    InvalidateCasterPose(caster);
+    Require(!caster.BoundsAskedFrame&&caster.ModelSpaceRead&&caster.BoundsStale,"obsolete world read rejected");
+    caster.BoundsRequested=true;caster.BoundsStale=false;caster.BoundsAskedFrame=FrameNumber;
+    glow::ShapeReads.push_back({9,staging,2,FrameNumber,true,false});
+    for(UINT i=0;i<READ_LATENCY;++i) {
+        ++FrameNumber;
+        std::copy_n(pose,12,caster.World);
+        caster.World[3]+=float(READ_LATENCY-i-1)*.01f;
+        Require(ParticleCasterTransformChanged(caster),"fixture moving every frame");
+        InvalidateCasterPose(caster);
+        Require(caster.BoundsAskedFrame==100&&!caster.BoundsStale,"local request still in flight");
+        glow::ReadShapes(ctx.Get());
+        if(i+1<READ_LATENCY)Require(!caster.BoundsKnown&&caster.ParticleBoundsInvalid,"premature bounds");
+    }
+    Require(caster.BoundsKnown&&!caster.BoundsAskedFrame&&!caster.ParticleBoundsInvalid,"globe measured in motion");
+    Require(HoldsLight(caster,lamp.Position)&&lamp.RedrawNow,"native lamp can shine through its own fixture");
+    Require(!HoldsLight(caster,{6,18,7}),"nearby unrelated light keeps its occluders");
+    Require(std::abs(caster.High.y-(17.9095f+.954883f))<.0001f,"latest pose applied");
+    const auto saved=caster.High.y;
+    caster.BoundsAskedFrame=0;caster.ParticleBoundsInvalid=true;caster.World[7]=100;
+    glow::ShapeReads.push_back({9,staging,2,FrameNumber-READ_LATENCY,true,false});
+    glow::ReadShapes(ctx.Get());
+    Require(caster.High.y==saved&&caster.ParticleBoundsInvalid&&glow::ShapeReads.empty(),"rewritten geometry discarded");
+    Lights.clear();Casters.clear();
+}
+
+static void FairMapUpdates()
+{
+    using namespace shadowmaps;
+    // Four unbuilt maps among 17 selected lights. Keep offering the nearest
+    // lamp first and dirty every map continually to stress the one-map budget.
+    std::array<Light,17> lights{};
+    for(auto &light:lights)light.BuiltFrame=1;
+    for(auto i:{3,9,12,16})lights[i].BuiltFrame=0;
+    for(unsigned frame=0;frame<1200;++frame) {
+        ++FrameNumber;
+        MapUpdateQueue queue;
+        for(auto &light:lights)queue.Offer(light,&light==&lights[16]);
+        Require(queue.Next&&queue.Gather==(queue.Next==&lights[16]),"matching caster gather");
+        if(frame<4)Require(!queue.Next->BuiltFrame,"missing map on tie");
+        queue.Next->BuiltFrame=FrameNumber;queue.Next->WaitingSince=0;
+        if(frame>=16)for(auto &light:lights)Require(FrameNumber-light.BuiltFrame<17,"starved shadow map");
+    }
+}
+
+static void ShaderLifetime(ID3D11Device *dev)
+{
+    using namespace glow;
+    Require(CreateObjects(dev)&&ReducedLightShader==glow_transport::IndependentShader,"independent shader shared");
+    const auto pixel=ReducedLightShader;
+    std::string independent;
+    ComPtr<ID3DBlob> legacy;
+    Require(glow_transport::IndependentSources(LIGHT_SHADER, independent)&&
+        glow_transport::Compile(independent,"ps_reduced_light","ps_5_0",legacy),"baseline light compiler");
+    const auto shared=lightbuffer::CompileShader("ps_reduced_light","ps_5_0",independent.c_str());
+    Require(shared&&legacy->GetBufferSize()==shared->GetBufferSize()&&
+        !memcmp(legacy->GetBufferPointer(),shared->GetBufferPointer(),legacy->GetBufferSize()),"unchanged shader bytecode");
+    Require(glow_transport::Prepare(dev,LIGHT_SHADER,960,514,48),"large list");
+    const auto list=glow_transport::ListShader;
+    Emitters[31].LastSeen=shadowmaps::FrameNumber;
+    Reset(true);
+    Require(Emitters.empty()&&!glow_transport::Indices&&!glow_transport::Parameters,"zone drops observations and tile resources");
+    Require(CreateObjects(dev)&&pixel==ReducedLightShader&&list==glow_transport::ListShader&&
+        pixel==glow_transport::IndependentShader,"zone retains device shaders");
+    Require(glow_transport::Prepare(dev,LIGHT_SHADER,640,360,48)&&glow_transport::Parameters,"different size after zone");
+    Reset();
+    Require(!glow_transport::ListShader&&!glow_transport::IndependentShader&&!ReducedLightShader&&!UpsampleShader,
+        "device teardown releases shaders");
+}
+
 int main() {
     SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX);
     ComPtr<ID3D11Device> d;
@@ -129,6 +223,18 @@ int main() {
     for(int problem=1;problem<=5;++problem)Scenario(d.Get(),6136,problem);
     tq_world::Comparison.Begin(1,1,true);tq_world::Comparison.Cancel();
     Require(tq_world::Comparison.Advance(1,1,true,true,shadowmaps::LOADING_FRAMES)==Decision::Idle,"device change");
-    std::cout<<"PASS "<<checks<<" checks, 16 DX11 scenarios. Same scene retained up to one simulated hour, "
+    RotatingHolder(d.Get());
+    FairMapUpdates();
+    ShaderLifetime(d.Get());
+    lighting_diagnostics::CsvWriter log;
+    Require(log.Open(),"open test timing log");
+    log.Flush(true);
+    FILE *reader=_fsopen(log.Path.c_str(),"rb",_SH_DENYNO);
+    Require(reader!=nullptr && fgetc(reader)!=EOF,"flushed timing log readable during recording");
+    fclose(reader);
+    FILE *writer=_fsopen(log.Path.c_str(),"ab",_SH_DENYNO);
+    Require(writer==nullptr,"simultaneous writer rejected");
+    log.Close();
+    std::cout<<"PASS rotating holder, fair map updates and scene shader lifetime. "<<checks<<" checks including 16 DX11 comparisons. Same scene retained up to one simulated hour, "
         "including 6136 ms and brief gaps. Cleared on loss, replacement, settings change and capture."<<std::endl;
 }

@@ -242,6 +242,9 @@ struct Caster
     // another frame, or before the object's buffers were last rewritten, is ignored
     bool BoundsRequested = false;
     uint64_t BoundsAskedFrame = 0;
+    // A rotating rigid mesh can change pose faster than the GPU readback.
+    // Read these vertices in model space and apply the latest pose on completion.
+    bool ModelSpaceRead = false;
     // set when the object's buffers were rewritten after its bounds were asked for; they are asked for again once the
     // writes settle, and the old bounds are used until then
     bool BoundsStale = false;
@@ -294,6 +297,7 @@ struct Light
     int Slot = -1;
     uint64_t BuiltFrame = 0;
     uint64_t BuiltVersion = 0;
+    uint64_t WaitingSince = 0;
     // a light the add-on draws for a glowing surface, rather than one the game draws
     bool Glow = false;
     // Independent native particle source; kept in spare glow-shadow constants.
@@ -1791,6 +1795,19 @@ static bool ParticleCasterTransformChanged(Caster &caster)
     return changed;
 }
 
+static void InvalidateCasterPose(Caster &caster)
+{
+    caster.ParticleBoundsInvalid = true;
+    // Cancel an older world-space request once. A model-space read can
+    // survive further pose changes, but buffer writes still cancel it.
+    if (!caster.ModelSpaceRead || !caster.BoundsAskedFrame)
+    {
+        caster.ModelSpaceRead = true;
+        caster.BoundsStale = true;
+        caster.BoundsAskedFrame = 0;
+    }
+}
+
 // gives a light every confirmed object within its shadow radius other than its emitter, and notes that radius
 static void GatherCasters(Light &light)
 {
@@ -2442,11 +2459,7 @@ static void ReadFrame(Frame &frame)
         caster.World[11] = position.z;
         if (particleLightsPresent && ParticleCasterTransformChanged(caster))
         {
-            caster.ParticleBoundsInvalid = true;
-            caster.BoundsStale = true;
-            // Reject any read taken before this transform; enqueueing a new
-            // read clears BoundsStale but not ParticleBoundsInvalid.
-            caster.BoundsAskedFrame = 0;
+            InvalidateCasterPose(caster);
             ParticleCasterChanged(casterKey, caster);
         }
         else if (!particleLightsPresent)
@@ -2769,6 +2782,7 @@ static std::vector<uint64_t> AssignSlots()
     {
         const auto &[held, distance, key] = nearby[rank];
         Light &light = Lights[key];
+        if (light.LastSelected + 1 != FrameNumber) light.WaitingSince = 0;
         light.LastSelected = FrameNumber;
         selected.push_back(key);
         const int wanted = GetSizeIndex(static_cast<int>(rank));
@@ -3042,6 +3056,7 @@ static void DrawCubeMap(ID3D11DeviceContext1 *ctx, Light &light)
     ctx->SwapDeviceContextState(previous.Get(), nullptr);
     std::erase_if(light.CasterKeys, [](uint64_t key) { return !Casters.contains(key); });
     light.BuiltFrame = FrameNumber;
+    light.WaitingSince = 0;
     light.BuiltVersion = light.Version;
     light.RedrawNow = false;
     light.SlotChanged = false;
@@ -3601,8 +3616,28 @@ static void UploadLightTable(ID3D11DeviceContext *ctx)
 }
 
 // runs at the end of each frame: reads back the oldest frame's records, then updates and draws the cube maps
+// Selection stays distance ordered. Track how long each selected light has
+// waited so an animated caster cannot take every routine update. Prefer a
+// missing map on a tie, then preserve the original nearest-first order.
+struct MapUpdateQueue
+{
+    Light *Next = nullptr;
+    bool Gather = false;
+    void Offer(Light &light, bool gather)
+    {
+        if (!light.WaitingSince) light.WaitingSince = FrameNumber;
+        if (!Next || light.WaitingSince < Next->WaitingSince ||
+            (light.WaitingSince == Next->WaitingSince && !light.BuiltFrame && Next->BuiltFrame))
+        {
+            Next = &light;
+            Gather = gather;
+        }
+    }
+};
+
 static void EndFrame(ID3D11Device *dev, ID3D11DeviceContext *ctx)
 {
+    const lighting_diagnostics::ShadowWorkTimer shadowWork;
     const shadowmaps::CpuScope scope(shadowmaps::MapCpu);
     if (CreateFailed)
         return;
@@ -3642,7 +3677,16 @@ static void EndFrame(ID3D11Device *dev, ID3D11DeviceContext *ctx)
 
         StartTimer(ctx, MapTimer);
         // one new or stale map per frame, plus every map whose light has moved or whose lamp changed size
-        bool drewStale = false;
+        MapUpdateQueue pending;
+        const auto draw = [&](Light &light, bool gather) {
+            if (gather)
+            {
+                const CpuScope mapScope(StaticMapCpu);
+                GatherCasters(light);
+                ++light.Version;
+            }
+            DrawCubeMap(ctx1.Get(), light);
+        };
         // the glow light resized longest ago, drawn as the frame's stale map when no other map is stale, so lights a
         // slider keeps resizing take turns and do not hold back new and stale maps; one whose map is older than
         // REFRESH_INTERVAL is stale like any other
@@ -3671,29 +3715,19 @@ static void EndFrame(ID3D11Device *dev, ID3D11DeviceContext *ctx)
             const bool stale = !light.BuiltFrame || light.RedrawNow
                 || ((light.BuiltVersion < light.Version || (light.Glow && radiusChanged))
                     && light.BuiltFrame + REFRESH_INTERVAL < FrameNumber);
-            if (moved || resized || light.SlotChanged || (stale && !drewStale))
+            if (moved || resized || light.SlotChanged)
+                draw(light, light.Glow && radiusChanged);
+            else if (stale)
+                pending.Offer(light, light.Glow && radiusChanged);
+            else
             {
-                if (light.Glow && radiusChanged)
-                {
-                    const CpuScope mapScope(StaticMapCpu);
-                    GatherCasters(light);
-                    ++light.Version;
-                }
-                DrawCubeMap(ctx1.Get(), light);
-                drewStale = drewStale || !(moved || resized);
+                light.WaitingSince = 0;
+                if (light.Glow && radiusChanged && (!resizedGlow || light.BuiltFrame < resizedGlow->BuiltFrame))
+                    resizedGlow = &light;
             }
-            else if (light.Glow && radiusChanged && (!resizedGlow || light.BuiltFrame < resizedGlow->BuiltFrame))
-                resizedGlow = &light;
         }
-        if (resizedGlow && !drewStale)
-        {
-            {
-                const CpuScope mapScope(StaticMapCpu);
-                GatherCasters(*resizedGlow);
-                ++resizedGlow->Version;
-            }
-            DrawCubeMap(ctx1.Get(), *resizedGlow);
-        }
+        if (pending.Next) draw(*pending.Next, pending.Gather);
+        else if (resizedGlow) draw(*resizedGlow, true);
         // Keep all legacy mandatory/new/stale work above. Additional small-pose
         // refreshes let the existing continuous source filter reach the maps,
         // with a bounded extra cost and no history blended from another origin.

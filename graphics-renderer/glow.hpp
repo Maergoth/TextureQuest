@@ -1433,12 +1433,13 @@ static void RequestBounds(ID3D11DeviceContext1 *ctx)
                 continue;
 
             const UINT triangles = CountTriangles(caster.Mesh);
-            if (triangles && triangles <= MAX_TRIANGLES
-                && ReadTriangles(ctx, casterKey, caster.Mesh, caster.World, triangles, true, false) == ReadStart::Busy)
-                return;
+            const float *pose = caster.ModelSpaceRead ? shadowmaps::WORLD_IDENTITY : caster.World;
+            const auto read = triangles && triangles <= MAX_TRIANGLES
+                ? ReadTriangles(ctx, casterKey, caster.Mesh, pose, triangles, true, false) : ReadStart::Failed;
+            if (read == ReadStart::Busy) return;
             caster.BoundsRequested = true;
             caster.BoundsStale = false;
-            caster.BoundsAskedFrame = shadowmaps::FrameNumber;
+            caster.BoundsAskedFrame = read == ReadStart::Started ? shadowmaps::FrameNumber : 0;
             shadowmaps::IndexMesh(casterKey, reinterpret_cast<uint64_t>(caster.Mesh.VertexBuffer.Get()),
                 reinterpret_cast<uint64_t>(caster.Mesh.IndexBuffer.Get()));
             ++requested;
@@ -1642,14 +1643,28 @@ static void ReadObjectCharts(ID3D11DeviceContext *ctx)
 }
 
 // finds the bounds of a mesh's triangles; false, leaving lowest and highest alone, when it has none
-static bool FindBounds(const XMFLOAT3 *corners, UINT triangles, XMFLOAT3 &lowest, XMFLOAT3 &highest)
+static bool FindBounds(const XMFLOAT3 *corners, UINT triangles, XMFLOAT3 &lowest, XMFLOAT3 &highest,
+    const float *pose = nullptr)
 {
+    // The stream-output shader uses three affine rows. DirectXMath transforms
+    // row vectors, so put those same rows in the matrix columns.
+    const XMMATRIX transform = pose ? XMMatrixSet(
+        pose[0],pose[4],pose[8],0, pose[1],pose[5],pose[9],0,
+        pose[2],pose[6],pose[10],0, pose[3],pose[7],pose[11],1) : XMMatrixIdentity();
     XMVECTOR low = XMVectorReplicate(FLT_MAX), high = XMVectorReplicate(-FLT_MAX);
     for (UINT t = 0; t < triangles; ++t)
     {
-        const XMVECTOR a = XMLoadFloat3(&corners[t * 3]);
-        const XMVECTOR b = XMLoadFloat3(&corners[t * 3 + 1]);
-        const XMVECTOR c = XMLoadFloat3(&corners[t * 3 + 2]);
+        XMVECTOR a = XMLoadFloat3(&corners[t * 3]);
+        XMVECTOR b = XMLoadFloat3(&corners[t * 3 + 1]);
+        XMVECTOR c = XMLoadFloat3(&corners[t * 3 + 2]);
+        if (pose)
+        {
+            a = XMVector3Transform(a, transform);
+            b = XMVector3Transform(b, transform);
+            c = XMVector3Transform(c, transform);
+            if (XMVector3IsNaN(a) || XMVector3IsNaN(b) || XMVector3IsNaN(c) ||
+                XMVector3IsInfinite(a) || XMVector3IsInfinite(b) || XMVector3IsInfinite(c)) return false;
+        }
         // empty triangles include the zeroed tail of the buffer, which is not part of the mesh
         if (XMVectorGetX(XMVector3LengthSq(XMVector3Cross(b - a, c - a))) <= 0)
             continue;
@@ -1669,7 +1684,8 @@ static bool FindBounds(const XMFLOAT3 *corners, UINT triangles, XMFLOAT3 &lowest
 // emitter
 static void AddBounds(uint64_t casterKey, shadowmaps::Caster &caster, const XMFLOAT3 *corners, UINT triangles)
 {
-    if (!FindBounds(corners, triangles, caster.Low, caster.High))
+    caster.BoundsAskedFrame = 0;
+    if (!FindBounds(corners, triangles, caster.Low, caster.High, caster.ModelSpaceRead ? caster.World : nullptr))
         return;
 
     caster.BoundsKnown = true;
@@ -2358,13 +2374,17 @@ static bool CreateObjects(ID3D11Device *dev)
     if (!glow_transport::IndependentSources(LIGHT_SHADER, independent)) return false;
     if (!lightbuffer::CreatePixelShader(dev, "ps_reduced_light", ReducedLightShader, independent.c_str())
         || !lightbuffer::CreatePixelShader(dev, "ps_upsample", UpsampleShader, LIGHT_SHADER)) return false;
+    // The short light list and the allocation fallback use identical bytecode.
+    // Avoid a second synchronous compile when the first light becomes visible.
+    glow_transport::IndependentShader = ReducedLightShader;
     // The optional filter failing to compile must not disable existing lighting.
     lightbuffer::CreatePixelShader(dev, "ps_upsample_smooth", SmoothUpsampleShader, LIGHT_SHADER);
     return true;
 }
 
-// keepShapeBuffers keeps the staging, stream output and zero buffers, which belong to the device, not the scene
-static void Reset(bool keepShapeBuffers = false)
+// A scene change preserves device-owned shaders, states and scratch buffers.
+// Always drop source observations, target views, readback tickets and tile lists.
+static void Reset(bool keepDeviceObjects = false)
 {
     object_chart::Reset();ObjectObservationEpoch=UINT64_MAX;ObjectObservationActive=false;
     Emitters.clear();
@@ -2387,7 +2407,7 @@ static void Reset(bool keepShapeBuffers = false)
     ShapeReads.clear();
     // a moving mesh with no bounds yet loses its entry with the shape buffers kept, as the scene goes on and it is
     // asked for again; otherwise the glow objects could not be made, nothing asks again, and it is judged by its origin
-    if (keepShapeBuffers)
+    if (keepDeviceObjects)
         std::erase_if(shadowmaps::WorldMeshes,
             [](const auto &entry) { return !entry.second.BoundsKnown && !entry.second.Unreadable; });
     else
@@ -2395,7 +2415,7 @@ static void Reset(bool keepShapeBuffers = false)
             if (!worldMesh.BoundsKnown)
                 worldMesh.Unreadable = true;
     ShapeBuffersFailed = false;
-    if (!keepShapeBuffers)
+    if (!keepDeviceObjects)
     {
         for (ShapeStaging &staging : ShapeStagingPool)
             staging = {};
@@ -2416,18 +2436,24 @@ static void Reset(bool keepShapeBuffers = false)
     MeasureDepthTarget.Reset();
     MeasureDepthState.Reset();
     MeasureBlend.Reset();
-    ShapeVertexShader.Reset();
-    ShapeStreamShader.Reset();
-    LightVertexShader.Reset();
-    ReducedLightShader.Reset();
-    UpsampleShader.Reset();
-    SmoothUpsampleShader.Reset();
-    glow_transport::Reset();
-    LightBlend.Reset();
-    PaintedCompositeBlend.Reset();
-    LightRasterizer.Reset();
-    FrameBuffer.Reset();
-    LightConstantsBuffer.Reset();
+    const bool reuse = keepDeviceObjects && !CreateFailed;
+    glow_transport::Reset(reuse);
+    if (!reuse)
+    {
+        ShapeVertexShader.Reset();
+        ShapeStreamShader.Reset();
+        LightVertexShader.Reset();
+        ReducedLightShader.Reset();
+        UpsampleShader.Reset();
+        SmoothUpsampleShader.Reset();
+        LightBlend.Reset();
+        PaintedCompositeBlend.Reset();
+        LightRasterizer.Reset();
+        FrameBuffer.Reset();
+        LightConstantsBuffer.Reset();
+        CompositePixelShader.Reset();
+        CompositeBuffer.Reset();
+    }
     MaskTexture.Reset();
     MaskTarget.Reset();
     MaskView.Reset();
@@ -2442,8 +2468,6 @@ static void Reset(bool keepShapeBuffers = false)
     PaintedTarget.Reset();
     PaintedView.Reset();
     PaintedDestination.Reset();
-    CompositePixelShader.Reset();
-    CompositeBuffer.Reset();
     MeasuredThisFrame = false;
     CreateFailed = false;
 }
