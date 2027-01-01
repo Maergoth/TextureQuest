@@ -12,7 +12,7 @@
 
 </div>
 
-[windows-installer]: https://github.com/Maergoth/TextureQuest/releases/download/v1.13.35/TextureQuest-Installer-1.13.35-windows-x64.zip
+[windows-installer]: https://github.com/Maergoth/TextureQuest/releases/download/v1.13.37/TextureQuest-Installer-1.13.37-windows-x64.zip
 
 **[Changelog / What's new](CHANGELOG.md)** · [Developer changelog workflow](docs/CHANGELOG-WORKFLOW.md)
 
