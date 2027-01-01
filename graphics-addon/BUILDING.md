@@ -1,6 +1,6 @@
 # Building the TextureQuest add-on
 
-For 1.13.30 build `regular_material_selfcheck.cpp` with the same compiler and libraries as `material_selfcheck.cpp`. Supply the verified map, the local objects directory containing `dds/` and the expected number of new material entries. The check reads each original mip chain from the reconstructed DDS, verifies its runtime lookup and checks packed gloss input. It requires a fixture including all three map types. The older self-check still tests the two Righteousness maps.
+Build `regular_material_selfcheck.cpp` with the same compiler, libdeflate sources and libraries as `selfcheck.cpp`. Supply the verified map, the local objects directory containing `dds/` and the expected number of new material entries. It uses the add-on reader to load ordinary or compressed files, checks cache hits, verifies each original mip chain and checks packed gloss input. It requires all three map types. The older self-check still tests the two Righteousness maps.
 
 For 1.13.29 the native input list and core image are recorded in `RELEASE-NATIVE-SOURCE.json`. Use the same strict compilation flags and libraries below. Build `material_selfcheck.cpp` separately with the same include paths. Its arguments are a verified loose map, a locally reconstructed BGRA normal DDS and a locally reconstructed BGRA gloss DDS. It checks both stock upload representations, the original mip chains and invalid scalar inputs. These are CPU checks only.
 

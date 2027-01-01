@@ -1,14 +1,14 @@
 {
   "schema": "texturequest-release-v4",
-  "version": "1.3.5",
-  "texture_version": "1.3.5",
+  "version": "1.3.6",
+  "texture_version": "1.3.6",
   "texture_count": 40978,
   "distribution": "generated-channels-only",
   "archives": [],
   "channel_source": {
     "name": "channel-source.json",
-    "bytes": 35249,
-    "sha256": "2b284ffff1d8a2ab339218b2844de4dbb1e8cb781b653fad1fe3a4f14316c24b",
-    "url": "https://github.com/Maergoth/TextureQuest-Textures/releases/download/v1.3.5/channel-source.json"
+    "bytes": 36029,
+    "sha256": "109e22feaada0f4da1594bab139de25bcc778a607af16785a677369cce4a936c",
+    "url": "https://github.com/Maergoth/TextureQuest-Textures/releases/download/v1.3.6/channel-source.json"
   }
 }

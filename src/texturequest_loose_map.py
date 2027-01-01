@@ -110,11 +110,12 @@ def build(game, index, selected, aliases, object_root, digest, progress=lambda _
                     continue
                 target = choices[key]
                 stock_name = row['member']
-                if target.get('profile') in one.KINDS:
+                if target.get('profile') in one.ALL_KINDS:
                     one.validate(target)
                     if layout[3] == 6:
                         layout, pixels = materials.upload(layout, pixels)
-                    stock_name = '@tq1k/' + one.KINDS[target['profile']] + '/' + stock_name
+                    prefix = '@tqmarr/' if target['profile'] in one.MARR else '@tq1k/'
+                    stock_name = prefix + one.ALL_KINDS[target['profile']] + '/' + stock_name
                 elif target.get('profile') in (materials.NORMAL, materials.GLOSS):
                     materials.validate(target)
                     layout, pixels = materials.upload(layout, pixels)

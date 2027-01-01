@@ -1,9 +1,11 @@
-TextureQuest 1.13.30 — Windows x64
+TextureQuest 1.13.32 — Windows x64
 
-Texture pack 1.3.5 adds 1K surface detail, gloss and reflection maps.
-An update from 1.3.4 downloads 14.95 GB and may add 87.4 GB to your cache.
-A fresh setup downloads about 32.6 GB and uses up to 115.2 GB for textures.
+Texture pack 1.3.6 adds custom 2K surface detail, gloss and reflections to Marr.
+Updating from 1.3.5 downloads about 11 MB of new textures.
+A fresh setup downloads about 32.65 GB and uses about 51.25 GB for textures.
 Leave extra room for temporary files. Keep your existing data folder.
+If the 1K maps are already installed, close EQ2 and finish upgrading the
+graphics add-on first. Choose Verify / Update textures to compress saved maps.
 
 PRESS HOME TO SHOW OR HIDE SETTINGS. Choose the TextureQuest tab.
 Show FPS, Frame Gen and Quality Presets are at the top. Individual controls are

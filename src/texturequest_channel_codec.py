@@ -166,7 +166,7 @@ class LocalAssembler:
         need(list(layout) == recipe['source']['layout'] and
              self.catalog.fingerprint(layout, pixels) == recipe['source']['fingerprint'], 'Current game pixels differ')
         need(sha(payload) == recipe['payload']['sha256'] and len(payload) == recipe['payload']['bytes'], 'Generated payload checksum differs')
-        if recipe.get('profile') in material_1k.KINDS:
+        if recipe.get('profile') in material_1k.ALL_KINDS:
             return material_1k.assemble(original, payload, recipe)
         if recipe.get('profile') in (materials.NORMAL, materials.GLOSS):
             return materials.assemble(original, payload, recipe)

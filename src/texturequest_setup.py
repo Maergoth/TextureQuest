@@ -82,8 +82,19 @@ def prepare_graphics(game, source_fetch, choices, store, graphics, upgrade, *,
     source = source_fetch(pause=pause, minimum=minimum)
     prepared = _saved_runtime_refresh(game, source, choices, store, upgrade.state, in_use, pause) if upgrading else None
     if prepared is None:
+        options = {}
+        if source.get('material_chunks') and not upgrading:
+            from texturequest_version import APP_VERSION
+            from texturequest_latest import version_number
+            status = graphics.status(game)
+            # Older hooks may still serve the raw maps until the upgrade
+            # completes. Convert those maps on an explicit verify afterwards.
+            if (status.get('installed') and status.get('installed_app_version') == APP_VERSION
+                    and version_number(APP_VERSION) >= version_number('1.13.31')
+                    and not status.get('refresh_required') and not status.get('active_sessions')):
+                options['compact_existing'] = True
         prepared = store.prepare(source, game, choices, pause=pause, progress=report,
-                                 overall=overall, in_use=in_use)
+                                 overall=overall, in_use=in_use, **options)
     else:
         report('Reusing saved texture matches for this app refresh; game coverage has not been rescanned. Use Verify / Update textures for a fresh match.')
     check_pause(pause)

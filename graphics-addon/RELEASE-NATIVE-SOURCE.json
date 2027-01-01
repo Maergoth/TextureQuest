@@ -1,8 +1,8 @@
 {
-  "revision": "TextureQuest 1.13.30 regular 1K material uploads",
+  "revision": "TextureQuest 1.13.32 compressed material reader and custom Marr maps",
   "native_release_asset": {
-    "bytes": 483840,
-    "sha256": "d853a0f62995b2004ac7c70d12f8646888d63764e93260aefa1e847557967053"
+    "bytes": 489472,
+    "sha256": "71615616025c45422814739c4754138c134f0ae5e3db8ba1d5c74cd53cbb0d3f"
   },
   "actual_compiled_files": [
     {
@@ -16,14 +16,19 @@
       "sha256": "7c7e243c2be32fedaba510e17b6a5ba29bb83b35a3b2bbd1c20716d873061875"
     },
     {
+      "name": "compressed_map.hpp",
+      "bytes": 5339,
+      "sha256": "33efc1ae546a12e3eb7f70638fc0db6f16936f475325423ba44b7dd42168e001"
+    },
+    {
       "name": "config.hpp",
       "bytes": 5194,
       "sha256": "b72a2330d8a5843bcbd393cd33f1d363c8bb2fb89fdbbebb9fe8b34f34938d0f"
     },
     {
       "name": "dds_reader.hpp",
-      "bytes": 5030,
-      "sha256": "93d202aa9f8ae96aa69962fca0620773f9c8b1f71eef43a862fedff7d5e6b4da"
+      "bytes": 6052,
+      "sha256": "6fad0799cc0c867accd310f2ca02e58d9623db5925efca45a0feaa598d4e6cc6"
     },
     {
       "name": "deps/imgui/imconfig.h",
@@ -187,8 +192,8 @@
     },
     {
       "name": "material_upload.hpp",
-      "bytes": 3791,
-      "sha256": "db70470140817f07aaa2091e106614c7915a891e1203f5109a44bf19d5788a61"
+      "bytes": 4397,
+      "sha256": "7a275e4ceb16539259102c4ee90507fc0639cb89523204c839748b57c51dac87"
     },
     {
       "name": "renderer_binding_probe.hpp",
@@ -239,23 +244,23 @@
     "deps/libdeflate/lib/utils.c",
     "deps/libdeflate/lib/x86/cpu_features.c"
   ],
-  "integration_base_commit": "b2a67467dad3ab891d0dad6d9ddbafbde117719c",
+  "integration_base_commit": "a2721f240ed388b0878ab81cbff1a8a1814e5ba1",
   "build": {
     "exit_code": 0,
     "command": {
-      "bytes": 1061,
-      "sha256": "519214e179340a1ff49444a20b6078a50077da14b4c7907542bba1c70d976a7b"
+      "bytes": 1224,
+      "sha256": "10c1ceb8062a8ff06a9716d3bd01df7dafdef20d80106277309f7d36b4d05a50"
     },
     "log": {
-      "bytes": 70234,
-      "sha256": "c749c841a954c8371189e8fe649f1e0404949449fec1a766c4f9cc2cf8727c2e"
+      "bytes": 70353,
+      "sha256": "eec42aa5543ccd96973d30d7d45908ee25afd75f7cb2af8c65084da4395b7f46"
     }
   },
   "previous_release": {
-    "revision": "TextureQuest 1.13.29 armor material uploads",
+    "revision": "TextureQuest 1.13.30 regular 1K material uploads",
     "native_release_asset": {
-      "bytes": 483328,
-      "sha256": "66cf12aeb49937fbe800577b664cb6ef122a5d2ac864ddce91f6172737d460b6"
+      "bytes": 483840,
+      "sha256": "d853a0f62995b2004ac7c70d12f8646888d63764e93260aefa1e847557967053"
     }
   },
   "qualification": "MSVC /W4 /WX. Local DDS readback and lookup tests, including 4444 and BGRA. No live game validation.",

@@ -1,6 +1,8 @@
 #pragma once
 // Reads content-addressed DDS files; keeps only bounded, verified session bytes.
 #include "texture_map.hpp"
+#include "material_upload.hpp"
+#include "compressed_map.hpp"
 #include <bcrypt.h>
 #include <vector>
 #include <list>
@@ -32,7 +34,7 @@ public:
                 pinned = found->Data;
                 Cache.splice(Cache.begin(), Cache, found);
             } else {
-                pinned = Load(file);
+                pinned = Load(file, row);
                 if (!pinned)
                     return nullptr;
                 if (pinned->size() <= CacheLimit) {
@@ -70,25 +72,45 @@ private:
     std::list<Entry> Cache;
     size_t CachedBytes = 0; // Cache ownership only; active thread pins may outlive eviction.
 
-    std::shared_ptr<const Bytes> Load(const MapArchive& file) const {
+    std::shared_ptr<const Bytes> Load(const MapArchive& file, const MapRow& row) const {
         auto buffer = std::make_shared<Bytes>();
-        HANDLE handle = CreateFileW((Directory + file.Name).c_str(), GENERIC_READ, FILE_SHARE_READ,
-                                    nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        auto path = Directory + file.Name;
+        const auto open = [&path]() {
+            return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                               OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        };
+        HANDLE handle = open();
+        bool packed = false;
+        bool scalar = false;
+        if (handle == INVALID_HANDLE_VALUE && GetLastError()==ERROR_FILE_NOT_FOUND &&
+            compressed::Size(file.Bytes) && row.PixelBytes==compressed::MipBytes &&
+            path.ends_with(L".dds")) {
+            const auto kind = RegularMaterial(Map,row);
+            if (kind==MaterialKind::None) return {};
+            path.replace(path.size()-4,4,L".tqz");
+            handle = open();
+            packed = true;
+            scalar = kind==MaterialKind::Gloss;
+        }
         if (handle == INVALID_HANDLE_VALUE)
             return {};
         BY_HANDLE_FILE_INFORMATION identity{};
         LARGE_INTEGER bytes{};
         bool valid = GetFileInformationByHandle(handle, &identity) && !(identity.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
-                     identity.nNumberOfLinks == 1 && GetFileSizeEx(handle, &bytes) && uint64_t(bytes.QuadPart) == file.Bytes;
+                     identity.nNumberOfLinks == 1 && GetFileSizeEx(handle, &bytes) &&
+                     (packed ? bytes.QuadPart>136 && uint64_t(bytes.QuadPart)<file.Bytes
+                             : uint64_t(bytes.QuadPart)==file.Bytes);
         DWORD read = 0;
+        Bytes encoded;
         try {
             if (valid) {
-                buffer->resize(size_t(file.Bytes));
-                valid = ReadFile(handle, buffer->data(), DWORD(buffer->size()), &read, nullptr) && read == buffer->size();
+                auto& target = packed ? encoded : *buffer;
+                target.resize(size_t(bytes.QuadPart));
+                valid = ReadFile(handle, target.data(), DWORD(target.size()), &read, nullptr) && read == target.size();
             }
         } catch (const std::bad_alloc&) { valid = false; }
         CloseHandle(handle); // No FILE handles survive into GPU resource creation.
-        if (!valid)
+        if (!valid || (packed && !compressed::Decode(encoded,size_t(file.Bytes),scalar,*buffer)))
             return {};
         unsigned char digest[32];
         if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, buffer->data(), ULONG(buffer->size()), digest, 32) < 0 ||
