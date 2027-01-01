@@ -234,8 +234,9 @@ float2 ComputeOcclusion(int2 texel, int2 size)
             {
                 float t = (step + jitter) / STEPS;
                 int2 sample = texel + int2(round(direction * side * (1 + t * t * texels)));
-                if (any(sample < 0) || any(sample >= size))
-                    break;
+                // Out-of-bounds D3D11 texture loads are zero. Suppress those sectors
+                // without serializing all the samples behind an early-exit branch.
+                bool valid = all(uint2(sample) < uint2(size));
 
                 float sampleDepth = Depth.Load(int3(sample, 0));
                 float2 pixelStep = FindPixel(sample) - pixel;
@@ -256,7 +257,7 @@ float2 ComputeOcclusion(int2 texel, int2 size)
                 uint first = uint(round(min(covered.x, covered.y) * 32));
                 uint count = uint(round(max(covered.x, covered.y) * 32)) - first;
                 uint bits = count >= 32 ? 0xffffffff : (1u << count) - 1;
-                mask |= first < 32 ? bits << first : 0;
+                mask |= valid && first < 32 ? bits << first : 0;
             }
         }
         visible += weight * (1 - countbits(mask) / 32.0);

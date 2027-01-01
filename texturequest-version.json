@@ -1,8 +1,8 @@
 {
   "schema": "texturequest-version-v1",
-  "app_version": "1.13.34",
+  "app_version": "1.13.35",
   "texture_version": "1.3.6",
   "manifest_version": "1.3.6",
   "manifest_sha256": "9a0e632fcc99ccb3f495a03af9d81bc0ee0bc657f7a5c3628ec0bbf4a5fcf41d",
-  "installer_name": "TextureQuest-Installer-1.13.34-windows-x64.zip"
+  "installer_name": "TextureQuest-Installer-1.13.35-windows-x64.zip"
 }

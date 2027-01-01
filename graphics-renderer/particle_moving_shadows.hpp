@@ -137,8 +137,8 @@ static void Draw(ID3D11DeviceContext1 *ctx,const std::vector<std::optional<const
     ComPtr<ID3D11Device>dev;ctx->GetDevice(&dev);
     for(unsigned bi=0;bi<Banks;++bi)
     {
-        const bool wanted=std::any_of(work.begin(),work.end(),[bi](const Work&w){return !w.nativeOnly&&unsigned(w.physical)/Cubes==bi;});
-        if(!wanted){Pool[bi]={};continue;}if(!EnsureBank(dev.Get(),bi))continue;auto &bank=Pool[bi];
+        const auto activeCubes=std::count_if(work.begin(),work.end(),[bi](const Work&w){return !w.nativeOnly&&unsigned(w.physical)/Cubes==bi;});
+        if(!activeCubes){Pool[bi]={};continue;}if(!EnsureBank(dev.Get(),bi))continue;auto &bank=Pool[bi];
         const bool instanced=InstancedCasterShader&&bank.arrayView;
         particle_source_shadow::ParametersArray sourceParameters{};
         std::vector<std::bitset<Slices>> faces(instanced?MovingCasters.size():0);std::vector<XMFLOAT4X4> rows(instanced?Slices:0);
@@ -148,6 +148,11 @@ static void Draw(ID3D11DeviceContext1 *ctx,const std::vector<std::optional<const
         ctx->OMSetDepthStencilState(CasterDepth.Get(),0);ctx->PSSetShader(nullptr,nullptr,0);
         ID3D11Buffer *offset=CameraOffsetBuffer.Get();ctx->VSSetConstantBuffers(3,1,&offset);
         ID3D11ShaderResourceView *worlds=MovingWorldView.Get();ctx->VSSetShaderResources(13,1,&worlds);
+        // This pass rebuilds every valid cube in the bank. A single layered
+        // clear covers empty faces too. For sparse banks, clearing all 192
+        // slices costs more than clearing only the few cubes in use.
+        const bool clearBank = instanced && activeCubes >= 4;
+        if (clearBank) ctx->ClearDepthStencilView(bank.arrayView.Get(), D3D11_CLEAR_DEPTH, 1, 0);
         if(!instanced){ctx->VSSetShader(MovingCasterShader.Get(),nullptr,0);ID3D11Buffer*c=MovingConstantsBuffer.Get();ctx->VSSetConstantBuffers(0,1,&c);}
         for(auto &w:work)if(!w.nativeOnly&&unsigned(w.physical)/Cubes==bi)
         {
@@ -157,7 +162,9 @@ static void Draw(ID3D11DeviceContext1 *ctx,const std::vector<std::optional<const
             const XMMATRIX projection=XMMatrixPerspectiveFovLH(XM_PIDIV2,1,NEAR_PLANE,light.Radius);
             for(unsigned face=0;face<6;++face)
             {
-                const unsigned slice=cube*6+face;auto *target=bank.faces[slice].Get();ctx->ClearDepthStencilView(target,D3D11_CLEAR_DEPTH,1,0);
+                const unsigned slice=cube*6+face;
+                auto *target=bank.faces[slice].Get();
+                if (!clearBank) ctx->ClearDepthStencilView(target, D3D11_CLEAR_DEPTH, 1, 0);
                 const XMMATRIX view=XMMatrixLookToLH(eye,FACE_DIRECTIONS[face],FACE_UPS[face]);XMFLOAT4X4 matrix;XMStoreFloat4x4(&matrix,XMMatrixTranspose(XMMatrixMultiply(view,projection)));
                 if(instanced)rows[slice]=matrix;else ctx->OMSetRenderTargets(0,nullptr,target);
                 for(const auto &[caster,relative,extent]:w.nearby)if(ReachesFace(face,relative,extent))

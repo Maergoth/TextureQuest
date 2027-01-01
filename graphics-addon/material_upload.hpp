@@ -1,6 +1,9 @@
 #pragma once
 #include "texture_map.hpp"
 #include <cstring>
+#if defined(_M_X64)
+#include <emmintrin.h>
+#endif
 #include <string_view>
 
 namespace tq {
@@ -56,7 +59,21 @@ inline bool GlossKey(const Layout& layout, const Subresource* levels, XXH128_has
         if (!v.Data || v.RowPitch < 2*side) return false;
         for (unsigned y=0; y<side; ++y) {
             const auto* p = static_cast<const unsigned char*>(v.Data)+size_t(y)*v.RowPitch;
-            for (unsigned x=0; x<side; ++x) {
+            unsigned x = 0;
+#if defined(_M_X64)
+            // Every packed pixel must contain four copies of one nibble.
+            // Verify eight at once, then duplicate each 16-bit word for the
+            // exact BGRA bytes used by the original texture fingerprint.
+            for (; x + 8 <= side; x += 8) {
+                const auto q = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p + x*2));
+                const auto d = _mm_mullo_epi16(_mm_and_si128(q, _mm_set1_epi16(15)), _mm_set1_epi16(0x1111));
+                if (_mm_movemask_epi8(_mm_cmpeq_epi16(q, d)) != 0xffff) return false;
+                auto* out = reinterpret_cast<__m128i*>(row + x*4);
+                _mm_storeu_si128(out, _mm_unpacklo_epi16(q,q));
+                _mm_storeu_si128(out+1, _mm_unpackhi_epi16(q,q));
+            }
+#endif
+            for (; x<side; ++x) {
                 const unsigned char t = p[2*x];
                 if (t != p[2*x+1] || (t & 15) != (t >> 4)) return false;
                 std::memset(row+x*4,t,4);
@@ -75,7 +92,26 @@ inline bool PackGloss(const unsigned char* data, uint64_t bytes, std::vector<uns
     constexpr uint64_t marrBytes = 4ull * (2048*2048-2*2) * 4 / 3;
     if (!data || !bytes || bytes % 4 || (bytes > (6u<<20) && bytes!=marrBytes)) return false;
     try { dst.resize(size_t(bytes/2)); } catch (const std::bad_alloc&) { return false; }
-    for (size_t i=0; i<bytes/4; ++i) {
+    size_t i = 0;
+#if defined(_M_X64)
+    // SSE2, available on every x64 target. Compare adjacent bytes within
+    // each BGRA pixel before quantizing. A non-scalar map must still fail.
+    const auto mask = _mm_set1_epi32(255);
+    for (; i + 8 <= bytes/4; i += 8) {
+        const auto* src = reinterpret_cast<const __m128i*>(data + i*4);
+        const auto a = _mm_loadu_si128(src), b = _mm_loadu_si128(src+1);
+        const auto da = _mm_xor_si128(a, _mm_srli_epi32(a,8));
+        const auto db = _mm_xor_si128(b, _mm_srli_epi32(b,8));
+        const auto delta = _mm_and_si128(_mm_or_si128(da,db), _mm_set1_epi32(0xffffff));
+        if (_mm_movemask_epi8(_mm_cmpeq_epi32(delta, _mm_setzero_si128())) != 0xffff) return false;
+        const auto values = _mm_packs_epi32(_mm_and_si128(a,mask), _mm_and_si128(b,mask));
+        // For x in [0,263], high16(x * ceil(65536/17)) equals floor(x / 17).
+        // Replicate that 4-bit answer directly into the four packed channels.
+        const auto nibbles = _mm_mulhi_epu16(_mm_add_epi16(values, _mm_set1_epi16(8)), _mm_set1_epi16(3856));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst.data() + i*2), _mm_mullo_epi16(nibbles, _mm_set1_epi16(0x1111)));
+    }
+#endif
+    for (; i<bytes/4; ++i) {
         const auto* v = data+i*4;
         if (v[0]!=v[1] || v[0]!=v[2] || v[0]!=v[3]) return false;
         const unsigned char b = static_cast<unsigned char>(((v[0]+8u)/17u)*17u);

@@ -1,9 +1,9 @@
 {
-  "revision": "TextureQuest 1.13.34",
-  "integration_base_commit": "6638e8d678aa58e0b0797a5b7e4b5d1d01234889",
+  "revision": "TextureQuest 1.13.35",
+  "integration_base_commit": "17853b8f66c10f2b1c5286b59d9dec5ab4d00950",
   "native_release_asset": {
-    "bytes": 497664,
-    "sha256": "d0cfc459be779f43aebe382798450f4ba49885b6d6a2603d9ad603d0fd9b304a"
+    "bytes": 498176,
+    "sha256": "31c04cfda787603fcb3222951348127de1db50c56b413e7b6521258e008355da"
   },
   "compile_targets": [
     "addon.cpp",
@@ -20,18 +20,18 @@
       "sha256": "57efef47eac17fbdd458ae49feeb998f767c2998a6ae5a7435e5e6dfc4fd4fdf"
     },
     "log": {
-      "bytes": 71060,
-      "sha256": "5f99d6c1ad08f2c331b6b28846d16e28076916257e562c857e3dd911ae718319"
+      "bytes": 70675,
+      "sha256": "7c30c0a717741fa2a3d76888e92e1f474c3319f376f8c50d944f148c54657a13"
     }
   },
   "previous_release": {
-    "revision": "TextureQuest 1.13.32 compressed material reader and custom Marr maps",
+    "revision": "TextureQuest 1.13.34",
     "native_release_asset": {
-      "bytes": 489472,
-      "sha256": "71615616025c45422814739c4754138c134f0ae5e3db8ba1d5c74cd53cbb0d3f"
+      "bytes": 497664,
+      "sha256": "d0cfc459be779f43aebe382798450f4ba49885b6d6a2603d9ad603d0fd9b304a"
     }
   },
-  "qualification": "Two-worker texture streaming, 1 GiB bounded session cache and stock-first DX11 views. Verified reader and driver fallbacks, mip readback and cancellation.",
+  "qualification": "SSE2 packed gloss validation and repacking. Two-worker texture streaming, 1 GiB bounded session cache and stock-first DX11 views. Verified reader and driver fallbacks, mip readback and cancellation.",
   "build_validation": {
     "strict_w4_wx": true,
     "warnings": 0,
@@ -226,8 +226,8 @@
     },
     {
       "name": "material_upload.hpp",
-      "bytes": 4397,
-      "sha256": "7a275e4ceb16539259102c4ee90507fc0639cb89523204c839748b57c51dac87"
+      "bytes": 6470,
+      "sha256": "bee37d42432b183e5b73a59a584823664029bcd94dff98004f19b21b5814d900"
     },
     {
       "name": "renderer_binding_probe.hpp",

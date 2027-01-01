@@ -1,4 +1,4 @@
-TextureQuest 1.13.34 — Windows x64
+TextureQuest 1.13.35 — Windows x64
 
 Choose Home > TextureQuest > Advanced > Anti-aliasing in ReShade. Low uses
 None, Medium and High use Spatial, and Max uses Temporal.
