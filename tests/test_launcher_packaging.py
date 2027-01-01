@@ -33,6 +33,14 @@ class LauncherPackaging(unittest.TestCase):
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(hashes["src/assets/texturequest-banner.png"], hashlib.sha256(original).hexdigest())
 
+    def test_local_movie_hash_and_staging(self):
+        hashes = {}
+        option = builder.stage_banner(self.stage, hashes, builder.MOVIE)
+        source, folder = option.rsplit(":", 1)
+        self.assertEqual(Path(folder) / Path(source).name, builder.MOVIE)
+        self.assertEqual(builder.sha(Path(source)), builder.sha(ROOT / "src" / builder.MOVIE))
+        self.assertEqual(hashes["src/assets/texturequest-banner.mp4"], builder.sha(Path(source)))
+
     def test_missing_asset_refuses_build(self):
         with patch.object(builder, "SRC", self.stage / "empty"):
             with self.assertRaises(FileNotFoundError):

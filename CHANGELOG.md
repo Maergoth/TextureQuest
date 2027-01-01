@@ -4,6 +4,13 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.38 — Smoother launcher animation
+
+- The harbor now plays from a silent 60 FPS video bundled with the launcher. Wind moves Lucan's ponytail and Antonia's hair as the fire and water shift.
+- Video playback runs independently of setup. The launcher combines repeated progress messages so large updates leave the controls responsive.
+- Playback pauses when the launcher loses focus or is minimized. Windows animation effects can still be turned off for a static banner.
+- The graphics add-ons, Reflex settings and 1.3.6 texture pack are unchanged.
+
 ## 1.13.37 — Frame Gen, shadows and a new launcher
 
 - NVIDIA Reflex with Frame Gen requests low-latency pacing on supported drivers while EQ2 is in the foreground. Frame Gen still starts off.

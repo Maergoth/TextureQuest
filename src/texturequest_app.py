@@ -215,6 +215,26 @@ def game_space_needed(preflight):
     return growth + largest + 64 * 1024**2
 
 
+def display_events(events):
+    """Collapse successive progress snapshots without crossing any state transition."""
+    updates = {'progress', 'setup-progress', 'app-update-progress', 'download-progress', 'overall-progress'}
+    pending = None
+    for _ in range(1024):
+        try:
+            current = events.get_nowait()
+        except queue.Empty:
+            break
+        if pending and pending[0] != current[0]:
+            yield pending
+            pending = None
+        if current[0] in updates:
+            pending = current
+        else:
+            yield current
+    if pending:
+        yield pending
+
+
 class TextureQuestApp:
     def __init__(self, root, state_dir=None, initial_game=None, initial_pack=None, startup_check=True):
         self.root = root
@@ -759,8 +779,6 @@ class TextureQuestApp:
         if not self.busy:
             self.load_quality()
         graphics = self.graphics_status(game)
-        if hasattr(self, 'banner'):
-            self.banner.game_active = bool(graphics.get('active_sessions') or graphics.get('running'))
         component_pending = not graphics.get('unknown') and graphics.get('installed') and components.normalize(graphics.get('components')) != self.selected_components(apply_graphics=True, capabilities=graphics)
         quality_pending = bool(self.quality_snapshot['choice'] and self.component_graphics.get()
                                and graphics.get('renderer_available'))
@@ -1377,8 +1395,7 @@ class TextureQuestApp:
 
     def poll(self):
         try:
-            while True:
-                event = self.events.get_nowait()
+            for event in display_events(self.events):
                 if event[0] == 'setup-progress':
                     if self.busy == 'update':
                         self.show_setup(event[1])
@@ -1574,7 +1591,7 @@ class TextureQuestApp:
             self.last_loader_refresh = time.monotonic()
             self.refresh_controls()
         if not self.closing:
-            self.root.after(100, self.poll)
+            self.root.after(100 if self.events.empty() else 10, self.poll)
 
     def close(self):
         if self.busy == 'watch':
@@ -1770,10 +1787,14 @@ def main(argv=None):
         root.withdraw()
         def smoke():
             root.update_idletasks()
-            # Exercise frozen animation imports even with a hidden window or reduced motion.
-            scene, first = theme.paint_frame(None, app.banner.original, 0., (960, 320))
-            _, second = theme.paint_frame(scene, app.banner.original, .25, (960, 320))
-            assert first.tobytes() != second.tobytes()
+            # Verify that the frozen decoder can play the bundled clip offline.
+            from texturequest_video import Video, CanvasOutput, FPS, FRAME_COUNT
+            with Video() as video:
+                first = video.pixels(960, 320)
+                for _ in range(12):
+                    video.next()
+                assert (first != video.pixels(960, 320)).any()
+                CanvasOutput()((app.banner.winfo_id(), 0, 0, 960, 320), first)
             total = sum(row['bytes'] for row in app.release['archives']) or 1000
             files = len(app.release['archives']) or 100
             app.busy = "update"
@@ -1810,6 +1831,7 @@ def main(argv=None):
             receipt = {"version": app.app_version, "texture_version": texture_version(app.release),
                        "changelog": changelog_smoke,
                        "banner_animation": True,
+                       "video_fps": FPS, "video_frames": FRAME_COUNT,
                        "quality_presets": quality_smoke,
                        "app_update_status": app.app_notice, "texture_update_status": app.pack_notice,
                        "title": root.title(), "game": app.game.get(),
