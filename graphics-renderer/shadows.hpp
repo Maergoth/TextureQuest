@@ -3414,6 +3414,7 @@ static void DrawDebugSettings()
         particle_emission::Measured,particle_emission::Active,particle_emission::Pending);
     ImGui::Text("Particle rejects: state %u, bounds/color %u, IO/cap %u",particle_emission::RejectedState,
         particle_emission::RejectedBounds,particle_emission::RejectedIO);
+    shadowmaps::GpuStatsVisible.store(true, std::memory_order_relaxed);
     ImGui::Text("GPU time:");
     ImGui::Text("  ambient occlusion %.2f ms", lightbuffer::OcclusionTimer.Milliseconds);
     ImGui::Text("  sun shadow passes %.2f ms", lightbuffer::SunTimer.Milliseconds);
@@ -3581,7 +3582,7 @@ static void LoadSettings()
 static tq_world::WorldSelection SelectedWorldFeatures()
 {
     return {Enabled.load(),lightbuffer::OcclusionEnabled.load(),lightbuffer::SunEnabled.load(),
-        lightbuffer::SurfaceSaturation.load() > 0};
+        lightbuffer::SurfaceSaturation.load() > 0, tq_aa::Requested.load() != tq_aa::Mode::None};
 }
 
 // Frame-boundary retirement, not per-frame work. Keep shader classifications:

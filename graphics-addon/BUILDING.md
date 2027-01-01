@@ -1,8 +1,8 @@
 # Building the TextureQuest add-on
 
-## Local streaming experiment
+## Background streaming in 1.13.34
 
-The experimental add-on keeps the original DX11 texture intact. On a matched
+The add-on keeps the original DX11 texture intact. On a matched
 shader view, two background workers read, verify and unpack its replacement.
 The session cache owns at most 1 GiB or 2,048 verified files per process.
 It grows on demand. Active pins, temporary decode buffers and GPU copies are
@@ -19,8 +19,8 @@ payload budget. An invalid or unverified replacement leaves the game texture
 bound. Cancelling a view invalidates its ticket. Only the current ticket
 can publish a replacement. Original mode binds the game's own views.
 
-The Debug section shows cache and worker totals. The local build does
-not update the release descriptor, installer pins or payloads.
+The Debug section shows cache and worker totals. The release descriptor
+records the compiled sources and add-on hash.
 
 Build both test programs below like selfcheck.cpp and link d3d11.lib and
 dxgi.lib as well. Run them outside the game folder.

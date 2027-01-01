@@ -23,12 +23,23 @@ manual changes to those controls show **Custom** when none matches. Brightness,
 radius, softness, colour and other appearance preferences are independent and
 survive preset selection. Changing those does not change the preset label.
 
-| Preset | Hardware starting point | Shared shadow maps | Emissive lights | Particle lights | Particle character shadows |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Low | RTX 2060 | 64 | Off | Off | Off |
-| Medium | RTX 3070 | 128 | 128 | Off | Off |
-| High | RTX 4080 | 256 | 256 | 64 | 64 |
-| Max | RTX 5090 | 512 | 512 | 128 | 128 |
+| Preset | Hardware starting point | Shared shadow maps | Emissive lights | Particle lights | Particle character shadows | Anti-aliasing |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Low | RTX 2060 | 64 | Off | Off | Off | None |
+| Medium | RTX 3070 | 128 | 128 | Off | Off | Spatial |
+| High | RTX 4080 | 256 | 256 | 64 | 64 | Spatial |
+| Max | RTX 5090 | 512 | 512 | 128 | 128 | Temporal |
+
+Open **Home → TextureQuest → Advanced → Anti-aliasing**. Select one mode at a time.
+**None** skips scene AA. **Spatial** smooths edges in the current frame.
+**Temporal** uses depth to align recent detail at a distance. It falls back to the
+current frame for near objects and where previous samples are unreliable. The
+interface is drawn after this step. Temporal uses about 60 MiB of extra video
+memory per client at 3840 × 2054. Switching away from it releases that history.
+
+On upgrade, a saved preset inherits its new default. An unmatched custom lighting
+profile starts with Spatial, or None when all world effects are off. You can pick
+another mode at any time. Applying a preset also selects its AA mode.
 
 | Feature | Low | Medium | High | Max |
 | --- | --- | --- | --- | --- |

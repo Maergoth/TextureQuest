@@ -20,6 +20,12 @@ TextureQuest is a community texture pack for **EverQuest II Origins**. Its aim i
 
 The pack covers **40,978 texture names**, mostly at **1K or 2K**, with selected large creatures and heavily stretched surfaces at **4K**. Some names share the same texture. It covers equipment, characters, creatures and environments. The pack keeps the game's models and animations. Optional Graphical Effects below change lighting. Some fine detail is newly generated, and results vary by texture.
 
+## 1.13.34 Lighting and anti-aliasing
+
+Press **Home → TextureQuest → Advanced → Anti-aliasing** to choose **None**, **Spatial** or **Temporal**.
+The update also improves moving shadows, reduces flicker at a distance and speeds up scenes with many glowing lights.
+Textures load in the background. Keep your existing 1.3.6 texture files.
+
 ## 1.13.33 Texture setup progress
 
 The launcher shows the current stage, file counts and elapsed time. A second window on the same data folder can follow the active update. Use the first window to pause. GitHub connections now use Windows certificate verification.
@@ -91,12 +97,12 @@ then **Apply changes**. **Press Home to show or hide settings**, then choose
 individual controls are in **Advanced**, with captures, statistics and logging in
 **Debug**. The comparison checkbox and active experimental labels are removed.
 
-| Preset | Hardware starting point | Shared shadow maps | Emissive / particle lights | Particle character shadows |
-| --- | --- | ---: | ---: | ---: |
-| Low | RTX 2060 | 64 | Off / Off | Off |
-| Medium | RTX 3070 | 128 | 128 / Off | Off |
-| High | RTX 4080 | 256 | 256 / 64 | 64 |
-| Max | RTX 5090 | 512 | 512 / 128 | 128 |
+| Preset | Hardware starting point | Shared shadow maps | Emissive / particle lights | Particle character shadows | Anti-aliasing |
+| --- | --- | ---: | ---: | ---: | --- |
+| Low | RTX 2060 | 64 | Off / Off | Off | None |
+| Medium | RTX 3070 | 128 | 128 / Off | Off | Spatial |
+| High | RTX 4080 | 256 | 256 / 64 | 64 | Spatial |
+| Max | RTX 5090 | 512 | 512 / 128 | 128 | Temporal |
 
 These are engineering starting points, not hardware benchmark or FPS guarantees.
 Resolution, crowds, the CPU and multiple clients all affect the available budget.

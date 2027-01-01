@@ -195,8 +195,62 @@ float DeviceDepth(float along, float nearPlane, float farPlane)
 float FilterShadow(TextureCubeArray<float> maps, float3 direction, float3 tangent, float3 bitangent,
     float layer, float reference, bool full, float along, float farPlane)
 {
+#ifdef GLOW_SMALL_LIST
     return LampPCSS(maps, ShadowPoint, Compare, direction, tangent, bitangent, layer, reference,
         along, Counts.y, farPlane, max(Reduced.z,0), Reduced.w > .5, full);
+#else
+    const float spread = max(Reduced.z, 0);
+    const bool legacy = Reduced.w > .5;
+    float visibility = 1;
+    // The overwhelmingly common case in overlapping emissive/particle fields is
+    // the four-ray filter. Issue all four reads together before reconstructing
+    // any blocker depth. A clear footprint has exactly zero blocker weight.
+    [branch] if (full || spread <= 0)
+        visibility = LampPCSS(maps, ShadowPoint, Compare, direction, tangent, bitangent, layer, reference,
+            along, Counts.y, farPlane, spread, legacy, true);
+    else
+    {
+        float searchRadius = legacy ? min(spread * 2 / along, .2) : min(spread * 20, 1) / along;
+        float3 ray[4];
+        float4 depth[4];
+        float4 nearest = 1;
+        [unroll] for (int i = 0; i < 4; ++i)
+        {
+            float2 offset = LAMP_QUAD[i] * searchRadius;
+            ray[i] = direction + tangent * offset.x + bitangent * offset.y;
+            depth[i] = maps.GatherRed(ShadowPoint, float4(ray[i], layer));
+            nearest = min(nearest, depth[i]);
+        }
+        [branch] if (any(nearest < reference))
+        {
+            uint width, height, cubes;
+            maps.GetDimensions(width, height, cubes);
+            float weight = 0, sum = 0;
+            [unroll] for (int j = 0; j < 4; ++j)
+            {
+                float4 w = (depth[j] < reference) * LampWeights(ray[j], width);
+                float4 distances = Counts.y * farPlane / max(farPlane - depth[j] * (farPlane - Counts.y), 1e-6);
+                sum += dot(w, distances);
+                weight += dot(w, 1);
+            }
+            if (weight > 0)
+            {
+                float blocker = max(sum / weight, Counts.y);
+                float radius = legacy ? clamp(spread * (along - blocker) / (blocker * along), .0015, .15)
+                    : max(min(spread * (along - blocker), 1) / along, .0015);
+                float lit = 0;
+                [unroll] for (int k = 0; k < 4; ++k)
+                {
+                    float2 offset = LAMP_QUAD[k] * radius;
+                    float3 tap = direction + tangent * offset.x + bitangent * offset.y;
+                    lit += maps.SampleCmpLevelZero(Compare, float4(tap, layer), reference);
+                }
+                visibility = lerp(1, lit * .25, saturate(weight));
+            }
+        }
+    }
+    return visibility;
+#endif
 }
 
 float FilterLightShadow(float size, float3 axis, float3 tangent, float3 bitangent, float layer,
@@ -367,9 +421,10 @@ float3 FindShadowedLight(float2 position, float3 world, float3 normal, float tot
             LampFrame(axis, tangent, bitangent);
             bool full = light.Moving.x > 0 || strength >= FULL_FILTER_SHARE * total;
             lit = FilterLightShadow(light.Position.w, axis, tangent, bitangent, light.Normal.w, reference, full, receiver, light.Shadow.x);
-            if (light.Moving.x > 0)
+            // An additional map can only darken the static visibility.
+            [branch] if (lit > 0 && light.Moving.x > 0)
                 lit = min(lit, FilterShadow(MovingMaps, axis, tangent, bitangent, light.Moving.z, reference, full, receiver, light.Shadow.x));
-            if (light.Shadow.z > 0)
+            [branch] if (lit > 0 && light.Shadow.z > 0)
                 lit = min(lit, FilterParticleShadow(light.Shadow.w, axis, tangent, bitangent,
                     light.Shadow.z - 1, reference, full, receiver, light.Shadow.x));
         }

@@ -784,10 +784,21 @@ struct GpuTimer
 // the GPU time of drawing the lamp shadow maps, static and moving, and the window maps
 static GpuTimer MapTimer;
 static int TimerFrame;
+// Keep a background sample for capture reports. Use an odd period so all four query slots and
+// alternating workloads get sampled. The debug panel and performance recordings get every frame.
+static std::atomic<bool> GpuStatsVisible = false;
+static unsigned GpuSamplePhase = 0;
+static bool MeasureGpu = true;
+
+static void NextGpuSample(bool diagnostics)
+{
+    GpuSamplePhase = (GpuSamplePhase + 1) % 13;
+    MeasureGpu = GpuStatsVisible.exchange(false, std::memory_order_relaxed) || diagnostics || !GpuSamplePhase;
+}
 
 static void StartTimer(ID3D11DeviceContext *ctx, GpuTimer &timer)
 {
-    if (timer.Started)
+    if (!MeasureGpu || timer.Started || timer.Pending[TimerFrame])
         return;
 
     if (!timer.Disjoint[TimerFrame])
@@ -830,17 +841,20 @@ static void FinishTimer(ID3D11DeviceContext *ctx, GpuTimer &timer)
 
     D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint;
     UINT64 begin = 0, end = 0;
-    if (ctx->GetData(timer.Disjoint[oldest].Get(), &disjoint, sizeof(disjoint), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK
-        || ctx->GetData(timer.Begin[oldest].Get(), &begin, sizeof(begin), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK
-        || ctx->GetData(timer.End[oldest].Get(), &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+    HRESULT result = ctx->GetData(timer.Disjoint[oldest].Get(), &disjoint, sizeof(disjoint), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    if (result == S_OK)
+        result = ctx->GetData(timer.Begin[oldest].Get(), &begin, sizeof(begin), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    if (result == S_OK)
+        result = ctx->GetData(timer.End[oldest].Get(), &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    if (result == S_FALSE)
         return;
 
     timer.Pending[oldest] = false;
-    if (disjoint.Disjoint || end < begin)
+    if (FAILED(result) || disjoint.Disjoint || !disjoint.Frequency || end < begin)
         return;
 
     const float milliseconds = static_cast<float>(end - begin) * 1000.0f / static_cast<float>(disjoint.Frequency);
-    timer.Milliseconds += (milliseconds - timer.Milliseconds) * 0.05f;
+    timer.Milliseconds += (milliseconds - timer.Milliseconds) * (timer.Milliseconds > 0 ? 0.05f : 1.0f);
 }
 
 static uint64_t HashValue(uint64_t hash, uint64_t value)
@@ -1244,52 +1258,60 @@ static void UploadOffset(ID3D11DeviceContext *ctx)
 // reads the camera's world position from the frame's first draw into a screen-sized depth buffer that holds it. Most of
 // the game's vertex constants keep it in row c16, with row c19 set to 10 100 1000 10000. Draws into smaller targets
 // can hold the previous frame's camera, or the mirrored camera of water reflections.
-static void ReadCamera(ID3D11DeviceContext *ctx)
+static bool ReadCameraPosition(ID3D11DeviceContext *ctx, XMFLOAT3 &eye)
 {
     constexpr UINT CAMERA_ROW = 16;
     constexpr UINT MARKER_ROW = 19;
     ComPtr<ID3D11DeviceContext1> ctx1;
-    if (CameraFound || !CameraOffsetBuffer || !ScreenWidth || FAILED(ctx->QueryInterface(IID_PPV_ARGS(&ctx1))))
-        return;
+    if (!ScreenWidth || FAILED(ctx->QueryInterface(IID_PPV_ARGS(&ctx1))))
+        return false;
 
     ComPtr<ID3D11DepthStencilView> depthView;
     ctx->OMGetRenderTargets(0, nullptr, &depthView);
     if (!depthView)
-        return;
+        return false;
     ComPtr<ID3D11Resource> depthResource;
     depthView->GetResource(&depthResource);
     ComPtr<ID3D11Texture2D> depthTexture;
     if (FAILED(depthResource.As(&depthTexture)))
-        return;
+        return false;
     D3D11_TEXTURE2D_DESC depthDesc;
     depthTexture->GetDesc(&depthDesc);
     if (depthDesc.Width != ScreenWidth || depthDesc.Height != ScreenHeight)
-        return;
+        return false;
 
     ComPtr<ID3D11Buffer> constants;
     UINT firstConstant = 0, constantCount = 0;
     ctx1->VSGetConstantBuffers1(0, 1, &constants, &firstConstant, &constantCount);
     if (!constants)
-        return;
+        return false;
 
     D3D11_BUFFER_DESC desc;
     constants->GetDesc(&desc);
     const UINT start = firstConstant * 16;
     if (desc.Usage != D3D11_USAGE_DYNAMIC || (constantCount && constantCount <= MARKER_ROW)
         || start + (MARKER_ROW + 1) * 16 > desc.ByteWidth)
-        return;
+        return false;
 
     D3D11_MAPPED_SUBRESOURCE mapped;
     if (FAILED(ctx->Map(constants.Get(), 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped)))
-        return;
+        return false;
     const auto *rows = reinterpret_cast<const XMFLOAT4 *>(static_cast<const uint8_t *>(mapped.pData) + start);
     const XMFLOAT4 camera = rows[CAMERA_ROW];
     const XMFLOAT4 marker = rows[MARKER_ROW];
     ctx->Unmap(constants.Get(), 0);
     if (marker.x != 10 || marker.y != 100 || marker.z != 1000 || marker.w != 10000 || std::abs(camera.w - 0.0001f) > 1e-6f)
-        return;
+        return false;
 
-    Camera = { camera.x, camera.y, camera.z };
+    eye = { camera.x, camera.y, camera.z };
+    return true;
+}
+
+static void ReadCamera(ID3D11DeviceContext *ctx)
+{
+    if (CameraFound || !CameraOffsetBuffer || !ReadCameraPosition(ctx, Camera))
+        return;
+    const auto &camera = Camera;
     CurrentOffset = { -camera.x, -camera.y, -camera.z };
     OffsetKnown = true;
     CameraFound = true;

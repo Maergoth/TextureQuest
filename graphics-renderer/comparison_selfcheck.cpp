@@ -303,6 +303,19 @@ int main() {
     for(int problem=1;problem<=5;++problem)Scenario(d.Get(),6136,problem);
     tq_world::Comparison.Begin(1,1,true);tq_world::Comparison.Cancel();
     Require(tq_world::Comparison.Advance(1,1,true,true,shadowmaps::LOADING_FRAMES)==Decision::Idle,"device change");
+    unsigned background=0;
+    for (unsigned frame=0; frame<52; ++frame) {
+        shadowmaps::NextGpuSample(false);
+        background+=shadowmaps::MeasureGpu;
+    }
+    Require(background==4,"sparse background GPU sampling");
+    shadowmaps::NextGpuSample(true);
+    Require(shadowmaps::MeasureGpu,"full GPU logging");
+    shadowmaps::GpuStatsVisible=true;
+    shadowmaps::NextGpuSample(false);
+    Require(shadowmaps::MeasureGpu,"visible GPU statistics");
+    shadowmaps::NextGpuSample(false);
+    Require(!shadowmaps::MeasureGpu,"resume sparse sampling after overlay closes");
     RotatingHolder(d.Get());
     FairMapUpdates();
     if(!HarborLamp(d.Get()))return 5;

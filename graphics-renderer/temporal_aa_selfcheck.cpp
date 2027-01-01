@@ -92,6 +92,18 @@ static void CheckReprojection(Temporal &test)
     const Depth sky(W * H, 0x7fffffffu), close(W * H, D24(4)), middle(W * H, D24(32));
     const auto scene = Pattern([](int x, int y) { return (x + y / 4) % 4 < 2 ? 52 : 112; });
     const auto spatial = test.Spatial(scene);
+    // With identity projection and identical history, a valid temporal
+    // resolve should reproduce raw input exactly, without a spatial prepass.
+    auto stable = test.Resolve(scene, distant, scene, distant, Move(0, 0));
+    int distinct = 0;
+    for (int y = 2; y < H - 2; ++y)
+        for (int x = 2; x < W - 2; ++x)
+        {
+            const int i = y * W + x;
+            Check(stable[i] == scene[i], "stacked spatial filter with valid temporal history");
+            distinct += scene[i] != spatial[i];
+        }
+    Check(distinct > 100, "non-stacking test lacks spatial features");
     const Image prior(W * H, Pixel{80, 80, 80, 247});
     auto motion = Move(2.25f, -1.5f);
     auto rejected = [&](const Depth &now, const Depth &before, const Reprojection &rows, const char *reason) {

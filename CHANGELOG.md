@@ -4,6 +4,14 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.34 — Smoother edges, steadier shadows and faster lighting
+
+- Choose **None**, **Spatial** or **Temporal** under **Home → TextureQuest → Advanced → Anti-aliasing**. Low starts with None, Medium and High use Spatial, and Max uses Temporal. The HUD stays sharp.
+- Sun shadows use more precise filtering and blend across distance changes. Ambient occlusion now uses the current view when you turn. Nearby moving shadows use 1024-pixel faces when memory permits.
+- Dense groups of glowing objects and particles share more shadow work. The light limits and brightness controls are unchanged. Switching graphics off and on in the same scene can reuse the lights already found.
+- Replacement textures load in the background. The original stays visible until the replacement is ready. Each client can cache up to 1 GiB of verified texture data in system memory.
+- Close EQ2 and apply the graphics update in TextureQuest. If your textures are already at 1.3.6, keep your existing files.
+
 ## 1.13.33 — See what texture setup is doing
 
 - Follow setup through release checks, texture files, matching EQ2 and final verification. Each stage shows counts and elapsed time when available. Downloads show their own byte progress.

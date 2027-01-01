@@ -70,6 +70,7 @@ def _same(left, right):
 
 
 SUN_ENABLE = ('EQ2Graphics', 'SunShadowSoftening')
+SCENE_AA = ('EQ2Graphics', 'SceneAA')
 SUN_KEYS = ('SunSoftness', 'SunShadowSize', 'TextureQuestSunSoftnessPreferenceRealSun',
             'TextureQuestSunSoftnessPreference', 'TextureQuestSunSoftnessUnits')
 
@@ -123,6 +124,10 @@ def detect(raw):
     sun_enabled = _sun_settings(lines)[0] > 0
     for name in NAMES:
         expected = values(name)
+        # Profiles from before SceneAA inherit the matching tier at renderer
+        # startup. An explicit override always participates in tier detection.
+        if not rows[SCENE_AA]:
+            expected.pop(SCENE_AA)
         if sun_enabled != (expected.pop(SUN_ENABLE) == '1'):
             continue
         if all(rows[key] and _same(_assignment(lines[rows[key][0]])[2], expected[key])

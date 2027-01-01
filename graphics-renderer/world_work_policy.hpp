@@ -4,9 +4,9 @@
 
 namespace tq_world {
 // Effective next-frame dependencies. Sampler-only choices are deliberately absent.
-enum WorldFeature : std::uint32_t { PointWork=1, AOWork=2, SunWork=4, CaptureWork=8, SurfaceWork=16 };
+enum WorldFeature : std::uint32_t { PointWork=1, AOWork=2, SunWork=4, CaptureWork=8, SurfaceWork=16, SceneWork=32 };
 constexpr std::uint32_t EffectWork=PointWork|AOWork|SunWork|SurfaceWork;
-struct WorldSelection { bool point=false, ao=false, sun=false, surface=false; };
+struct WorldSelection { bool point=false, ao=false, sun=false, surface=false, scene=false; };
 struct SunSelectionInput {
     bool explicitSun=false, sun=false;
     bool savedPoint=false, point=true, savedAO=false, ao=true;
@@ -19,7 +19,7 @@ constexpr bool InitialSunSelection(SunSelectionInput input)noexcept {
 }
 constexpr std::uint32_t WorldMask(WorldSelection selected,bool master,bool capture) noexcept {
     return (master?((selected.point?PointWork:0u)|(selected.ao?AOWork:0u)|(selected.sun?SunWork:0u)
-        |(selected.surface?SurfaceWork:0u)):0u)
+        |(selected.surface?SurfaceWork:0u)|(selected.scene?SceneWork:0u)):0u)
         |(capture?CaptureWork:0u);
 }
 struct WorldTransition {

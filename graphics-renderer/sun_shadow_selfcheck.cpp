@@ -544,6 +544,47 @@ static void Cascades(Test &t)
         throw std::runtime_error("uneven shadow at cascade boundary");
 }
 
+// Alternating blockers expose a gather selecting the wrong pair on either axis.
+// The two symmetric bilinear samples straddle a texel centre by less than the
+// hardware's subtexel step, so both must return the same analytical visibility.
+void GatherCentres(Test &t)
+{
+    const auto code = Compile(std::string(lightbuffer::SUN_SHADOW_SHADER) + R"(
+float4 probe(GameInterpolants i) : SV_Target
+{
+    float2 texel = i.position.xy + 8;
+    return FindSoftCompare((texel + Softness.xy) / MapSize.x, 0.5, 0).xxxx;
+}
+)", "probe", "ps_5_0");
+    const auto ps = t.PS(code->GetBufferPointer(), code->GetBufferSize());
+    Test::Rows rows{};
+    rows[26][0] = M;
+    const std::vector<Pixel> white(N * N, Pixel{1, 1, 1, 1});
+    std::vector<Pixel> map(M * M);
+    float worst = 0;
+    for (int axis : {0, 1})
+    {
+        for (UINT i = 0; i < M * M; ++i)
+            map[i][0] = float((axis ? i / M : i) & 1);
+        for (const float offset : {-.001f, .001f})
+        {
+            Pixel delta{};
+            delta[axis] = offset;
+            const auto samples = t.Render(ps.Get(), rows, delta, white, white, map, white);
+            for (UINT i = 0; i < N * N; ++i)
+            {
+                const float expected = ((axis ? i / N : i) & 1) ? std::abs(offset) : 1 - std::abs(offset);
+                if (!std::isfinite(samples[i][0]))
+                    throw std::runtime_error("nonfinite shadow tap");
+                worst = std::max(worst, std::abs(samples[i][0] - expected));
+            }
+        }
+    }
+    std::printf("shadow gather centre max error %.9g\n", worst);
+    if (worst > .00002f)
+        throw std::runtime_error("misaligned bilinear shadow gather");
+}
+
 // Render a moving diagonal edge in a small window at the captured map densities.
 // Moving one screen pixel and comparing the same surface isolates screen-locked sample noise.
 // Advancing the caster by one shadow texel measures the visible jump as the map updates.
@@ -582,13 +623,13 @@ void Motion(Test &t, const fs::path &root)
         rows[33][0] = rows[34][0] = N;
         rows[35][0] = .8f; // half-strength from fog
         const std::vector<Pixel> z(N * N, Pixel{depth}), white(N * N, Pixel{1, 1, 1, 1});
-        auto render = [&](float scale, float pan, int advance, bool stock, float gap) {
+        auto render = [&](float scale, float pan, float advance, bool stock, float gap) {
             rows[tier * 4][3] = 2 * pan / float(size);
             std::vector<Pixel> map(size * size);
             for (UINT y = 0; y < size; ++y)
                 for (UINT x = 0; x < size; ++x)
                 {
-                    bool blocks = float(x) < float(size / 2) + float(advance) + .23f * (float(y) - float(size / 2));
+                    bool blocks = float(x) < float(size / 2) + advance + .23f * (float(y) - float(size / 2));
                     map[y * size + x][0] = blocks ? .5f - .001f * gap : 1.f;
                 }
             Pixel soft{spread, 1, 1, scale};
@@ -626,6 +667,25 @@ void Motion(Test &t, const fs::path &root)
         const float gap = tier == 0 ? 2.f : 9.f;
         const auto stock = render(0, 0, 0, true, gap);
         const double stockJump = error(stock, render(0, 0, 1, true, gap), 0);
+        // Move the map grid and its receiver together, rerasterizing a stationary
+        // contact shadow. The residual variation isolates the moving texel phase.
+        auto previous = render(0, 0, 0, false, 1.25f);
+        constexpr int phases = 24;
+        double energy = 0;
+        for (int frame = 1; frame <= phases; ++frame)
+        {
+            const float phase = float(frame) / phases;
+            auto current = render(0, phase, phase, false, 1.25f);
+            const double delta = error(previous, current, 0);
+            energy += delta * delta;
+            previous = std::move(current);
+        }
+        const double phaseRms = std::sqrt(energy / phases);
+        const float contactWidth = width(previous);
+        std::printf("tier=%d contact phase RMS=%.6f width=%.2f\n", tier, phaseRms, contactWidth);
+        constexpr double limits[]{.005, .013, .0165};
+        if (phaseRms > limits[tier] || contactWidth > (tier ? 6.5f : 12.f))
+            throw std::runtime_error("contact shadow phase noise or excessive blur");
         for (float scale : {0.f, reduced})
         {
             const auto edge = render(scale, 0, 0, false, gap);
@@ -652,6 +712,7 @@ int wmain(int argc, wchar_t **argv)
             throw std::runtime_error("expected EQ2Graphics-captures path");
         sun_test::Test device(sun_test::vertexSource, hardware);
         sun_test::Check(device, argv[1]);
+        sun_test::GatherCentres(device);
         sun_test::Motion(device, argv[1]);
         sun_test::Cascades(device);
         sun_test::TurnAndFade(device);

@@ -1,17 +1,18 @@
 {
   "schema": "texturequest-quality-presets-v1",
-  "version": 5,
+  "version": 6,
   "default": "Low",
   "hardware_guidance": "Starting points for these GPU classes, not benchmarked FPS guarantees. Resolution, crowd size and other clients affect cost.",
   "presets": [
     {
       "name": "Low",
       "target": "RTX 2060",
-      "description": "Static point-light shadows, ambient occlusion and 16x filtering; particle lights and character shadows off.",
+      "description": "Static point-light shadows, ambient occlusion and 16x filtering. Anti-aliasing, particle lights and character shadows are off.",
       "settings": {
         "EQ2Graphics": {
           "AnisotropicFiltering": true,
           "Anisotropy": 16,
+          "SceneAA": 0,
           "PointLightShadows": true,
           "CharacterShadows": false,
           "EmissiveLights": false,
@@ -31,11 +32,12 @@
     {
       "name": "Medium",
       "target": "RTX 3070",
-      "description": "Character shadows and object emission; particle lights off, with one-quarter Max light budgets.",
+      "description": "Spatial anti-aliasing, character shadows and object emission. Particle lights are off. Light budgets are one-quarter of Max.",
       "settings": {
         "EQ2Graphics": {
           "AnisotropicFiltering": true,
           "Anisotropy": 16,
+          "SceneAA": 1,
           "PointLightShadows": true,
           "CharacterShadows": true,
           "EmissiveLights": true,
@@ -55,11 +57,12 @@
     {
       "name": "High",
       "target": "RTX 4080",
-      "description": "All lighting features enabled with half Max light and particle-shadow budgets.",
+      "description": "Spatial anti-aliasing and all lighting features with half the Max light and particle-shadow budgets.",
       "settings": {
         "EQ2Graphics": {
           "AnisotropicFiltering": true,
           "Anisotropy": 16,
+          "SceneAA": 1,
           "PointLightShadows": true,
           "CharacterShadows": true,
           "EmissiveLights": true,
@@ -79,11 +82,12 @@
     {
       "name": "Max",
       "target": "RTX 5090",
-      "description": "All lighting features enabled with the highest supported light and particle-shadow budgets.",
+      "description": "Temporal anti-aliasing and all lighting features with the highest supported light and particle-shadow budgets.",
       "settings": {
         "EQ2Graphics": {
           "AnisotropicFiltering": true,
           "Anisotropy": 16,
+          "SceneAA": 2,
           "PointLightShadows": true,
           "CharacterShadows": true,
           "EmissiveLights": true,

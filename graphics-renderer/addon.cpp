@@ -195,6 +195,11 @@ static bool TQPresetSetting(const char *name, T &value, bool apply)
         return true;
     };
     if (key == "AnisotropicFiltering") return live(AnisotropyEnabled);
+    if (key == "SceneAA") {
+        if (apply) tq_aa::Requested = tq_aa::ValidMode(static_cast<int>(value));
+        else value = static_cast<T>(static_cast<int>(tq_aa::Requested.load()));
+        return true;
+    }
     if (key == "Anisotropy") {
         if (apply) AnisotropyLevel = ANISOTROPY_LEVELS - 1;
         else value = static_cast<T>(2 << AnisotropyLevel.load());
@@ -262,11 +267,12 @@ static bool TQPresetSetting(const char *name, T &value, bool apply)
     return false;
 }
 
-extern "C" __declspec(dllexport) int32_t TextureQuestWorldGraphicsQualityPreset()
+static int32_t TQMatchingPreset(bool ignoreMissingAA)
 {
     for (unsigned index = 0; index < tq_quality::Count; ++index) {
         bool matches = true;
         tq_quality::VisitSettings(index, [&](const char *name, auto expected) {
+            if (ignoreMissingAA && std::string_view(name) == "SceneAA") return;
             auto actual = expected;
             if (!TQPresetSetting(name, actual, false)) { matches = false; return; }
             if constexpr (std::is_floating_point_v<decltype(expected)>)
@@ -276,6 +282,28 @@ extern "C" __declspec(dllexport) int32_t TextureQuestWorldGraphicsQualityPreset(
         if (matches) return static_cast<int32_t>(index);
     }
     return -1;
+}
+
+extern "C" __declspec(dllexport) int32_t TextureQuestWorldGraphicsQualityPreset()
+{
+    return TQMatchingPreset(false);
+}
+
+// Before SceneAA was introduced the saved name could be stale after manual
+// edits. Match the actual controls and preserve every explicit AA choice.
+static tq_aa::Mode TQInitialAA(bool saved, int value)
+{
+    if (saved) return tq_aa::ValidMode(value);
+    const int tier = TQMatchingPreset(true);
+    const auto world = shadows::SelectedWorldFeatures();
+    auto mode = (world.point || world.ao || world.sun || world.surface)
+        ? tq_aa::Mode::Spatial : tq_aa::Mode::None;
+    if (tier >= 0)
+        tq_quality::VisitSettings(static_cast<unsigned>(tier), [&](const char *name, auto setting) {
+            if (std::string_view(name) == "SceneAA")
+                mode = tq_aa::ValidMode(static_cast<int>(setting));
+        });
+    return mode;
 }
 
 extern "C" __declspec(dllexport) uint32_t TextureQuestApplyWorldGraphicsQualityPreset(uint32_t index)
@@ -331,6 +359,17 @@ static bool TQHasExistingWorldSettings()
 
 static void DrawSettings(effect_runtime *)
 {
+    int aa = static_cast<int>(tq_aa::Requested.load());
+    if (ImGui::Combo("Anti-aliasing", &aa, "None\0Spatial\0Temporal\0"))
+    {
+        tq_aa::Requested = tq_aa::ValidMode(aa);
+        reshade::set_config_value(nullptr, CONFIG_SECTION, "SceneAA", aa);
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("None leaves EQ2's image unchanged. Spatial smooths edges in this frame.\n"
+                          "Temporal reduces distant shimmer using the previous frame and uses more video memory.\n"
+                          "All modes leave the interface alone.");
+
     bool enabled = AnisotropyEnabled;
     if (ImGui::Checkbox("Anisotropic filtering (16x)", &enabled))
     {
@@ -466,6 +505,7 @@ static void TQWorldBoundary(command_queue*queue,swapchain*,const rect*,const rec
             reshade::log::message(reshade::log::level::info,details);
         }
     }
+    lightbuffer::CommitSceneAA(wanted ? tq_aa::Requested.load() : tq_aa::Mode::None);
     if(wanted==was&&!samplerRetry&&filtering==lastFiltering&&work==tq_world::Work.Mask())return;
     auto*ctx=reinterpret_cast<ID3D11DeviceContext*>(queue->get_native());
     if(!ctx||ctx->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return;
@@ -546,6 +586,12 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
         if (freshWorldSettings) {
             TQApplyFreshWorldDefaults();
             TextureQuestApplyWorldGraphicsQualityPreset(0);
+        } else {
+            int aa = 0;
+            const bool saved = reshade::get_config_value(nullptr, CONFIG_SECTION, "SceneAA", aa);
+            tq_aa::Requested = TQInitialAA(saved, aa);
+            if (!saved)
+                reshade::set_config_value(nullptr, CONFIG_SECTION, "SceneAA", static_cast<int>(tq_aa::Requested.load()));
         }
         // Register after upstream frame cleanup; same pinned provider dispatch
         // order also releases the owner after its module/device cleanup.

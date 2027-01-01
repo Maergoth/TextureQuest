@@ -169,9 +169,13 @@ V7_GRAPHICS_DEFAULT_PROFILES = {
     name: ('texturequest-' + name + '-settings-v7', dict(GRAPHICS_CORE_DEFAULTS))
     for name in _GRAPHICS_PROFILE_NAMES
 }
-from texturequest_quality import values as _quality_values, fresh_values as _quality_fresh_values, SUN_ENABLE
+from texturequest_quality import values as _quality_values, fresh_values as _quality_fresh_values, SUN_ENABLE, SCENE_AA
 GRAPHICS_WORLD_DEFAULTS = _quality_fresh_values()
-GRAPHICS_WORLD_DEFAULTS.update({key: value for key, value in _quality_values('Low').items() if key != SUN_ENABLE})
+# Keep the v8 seed and restore contract unchanged. The renderer resolves a
+# missing SceneAA from the actual tier. Seeding Low here would turn AA off
+# for every existing High or Max profile during an otherwise routine refresh.
+GRAPHICS_WORLD_DEFAULTS.update({key: value for key, value in _quality_values('Low').items()
+                                if key not in (SUN_ENABLE, SCENE_AA)})
 GRAPHICS_DEFAULT_PROFILES = {
     name: ('texturequest-' + name + '-settings-v8', dict(GRAPHICS_CORE_DEFAULTS))
     for name in _GRAPHICS_PROFILE_NAMES

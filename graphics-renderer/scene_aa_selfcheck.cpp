@@ -133,6 +133,29 @@ struct Test
     void CheckDispatch()
     {
         using namespace lightbuffer;
+        using tq_aa::Mode;
+        Check(tq_aa::ValidMode(-1) == Mode::None && tq_aa::ValidMode(3) == Mode::None, "invalid AA mode");
+        const Mode defaults[] = {Mode::None, Mode::Spatial, Mode::Spatial, Mode::Temporal};
+        for (unsigned i = 0; i < tq_quality::Count; ++i)
+        {
+            tq_quality::VisitSettings(i, [&](const char *key, auto value) {
+                // Exercise all live values without invoking the INI-based softness migration.
+                if (std::string_view(key) == "SunShadowSoftening")
+                    SunSoftness = value ? 1.6f : 0.f;
+                else
+                    Check(TQPresetSetting(key, value, true), "unrecognized preset control");
+            });
+            Check(TextureQuestWorldGraphicsQualityPreset() == static_cast<int>(i), "preset detection");
+            Check(tq_aa::Requested.load() == defaults[i], "wrong preset AA");
+            tq_aa::Requested = i ? Mode::None : Mode::Temporal;
+            Check(TextureQuestWorldGraphicsQualityPreset() == -1, "AA manual override ignored");
+            Check(TQInitialAA(false, 0) == defaults[i] && TQInitialAA(true, 0) == Mode::None,
+                  "legacy AA inference or explicit None lost");
+        }
+        Check(tq_world::WorldMask({false,false,false,false,true},true,false)==tq_world::SceneWork &&
+              tq_world::WorldMask({false,false,false,false,true},false,false)==0, "AA-only master toggle");
+        tq_aa::Requested = Mode::Temporal;
+        CommitSceneAA(tq_aa::Requested.load());
         shadowmaps::ScreenWidth = W;
         shadowmaps::ScreenHeight = H;
         tq_world::Managed.Commit(true);
@@ -222,6 +245,7 @@ struct Test
         sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
         sd.Texture2D.MipLevels = 1;
         HR(device->CreateShaderResourceView(DepthCopy.Get(), &sd, &DepthCopyView), "depth SRV");
+        tq_world::Work.Commit(tq_world::PointWork | tq_world::SceneWork);
         shadowmaps::CameraFound = shadowmaps::CurrentFrame.CameraKnown = true;
         shadowmaps::Camera = {899, -20, 33};
         auto frame = [&](bool expected, bool ordinary = true) {
@@ -244,6 +268,18 @@ struct Test
         };
         frame(false);
         frame(true);
+        CommitSceneAA(Mode::Spatial);
+        Check(!TemporalAA && !PreviousScene.frame && !PreviousScene.color && !PreviousScene.depth &&
+              !PreviousScene.constants && !PreviousScene.depthView, "spatial held temporal resources");
+        Check(!attempt(0) && attempt(1) && !wasTemporal && !TemporalAA && !PreviousScene.color,
+              "spatial dispatched temporal");
+        CommitSceneAA(Mode::None);
+        Check(!attempt(0) && !attempt(1) && !SceneAA && !TemporalAA && !PreviousScene.color,
+              "None replaced a draw or retained resources");
+        Check(tq_aa::Requested.load() == Mode::Temporal, "master disabled saved mode");
+        CommitSceneAA(tq_aa::Requested.load());
+        frame(false);
+        frame(true);
         ++SunFrame;
         frame(false);
         shadowmaps::Camera.x += 10;
@@ -258,6 +294,14 @@ struct Test
         frame(true);
         ReleaseLightBuffer();
         Check(!PreviousScene.frame && !PreviousScene.color && !PreviousScene.depth, "release temporal allocations");
+        // Return a spatial-only image to the outer comparison. Correct temporal
+        // output can differ at an edge because it resolves from raw colour.
+        CommitSceneAA(Mode::Spatial);
+        tq_world::Work.Commit(tq_world::SceneWork);
+        StartScene(true);
+        Processed = true;
+        Check(!attempt(0) && attempt(1) && !wasTemporal, "AA without lighting");
+        std::puts("PASS AA preset upgrade, manual override, None, Spatial, Temporal, master and memory release");
         std::puts("PASS temporal dispatch, skipped frame, camera cut, timeout, scene reset, suspend and slot restoration");
     }
 

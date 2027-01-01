@@ -1,9 +1,17 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 namespace tq_aa
 {
+enum class Mode : int { None, Spatial, Temporal };
+constexpr Mode ValidMode(int value)
+{
+    return value == 2 ? Mode::Temporal : value == 1 ? Mode::Spatial : Mode::None;
+}
+inline std::atomic<Mode> Requested{Mode::None};
+
 // EQ2 copies the finished scene into two different full-size targets just before UI compositing.
 // Individual copies also occur earlier (including between lighting passes). Only the pair qualifies.
 constexpr std::uint64_t CopyVertex = 0x70ca5dc521e76921ull;
@@ -148,25 +156,26 @@ cbuffer HistoryConstants : register(b4)
     float4 CameraMoved;
 };
 
-float3 ResolveHistory(int2 p, float2 size, float3 current, float3 lo, float3 hi)
+// Return the clipped previous sample and its confidence. Invalid pixels use
+// the spatial path instead. A successful resolve always starts from raw colour.
+float4 ResolveHistory(int2 p, float2 size, float depth, float3 lo, float3 hi)
 {
-    float depth = CurrentDepth.Load(int3(p, 0));
     if (depth >= 1 || depth <= 0 || CameraMoved.w == 0)
-        return current;
+        return 0;
     float2 pixel = p + 0.5;
     float4 clip = float4(pixel / size * float2(2,-2) + float2(-1,1), depth, 1);
     float4 local = mul(InverseCurrent, clip);
     // Keep the player and nearby objects spatial-only. The game supplies no object velocities.
     [branch] if (local.w <= 0 || local.w >= 1.0 / 10)
-        return current;
+        return 0;
     float3 world = local.xyz / local.w;
     float4 prior = mul(Previous, float4(world + CameraMoved.xyz, 1));
     if (prior.w <= 0 || prior.z <= 0 || prior.z >= prior.w)
-        return current;
+        return 0;
     float2 pixelBefore = (prior.xy / prior.w * float2(0.5,-0.5) + 0.5) * size;
     float motion = length(pixelBefore - pixel);
     [branch] if (any(pixelBefore < 0.5) || any(pixelBefore >= size - 0.5) || motion >= 96)
-        return current;
+        return 0;
 
     // Bilinear history with independent visibility for each tap. A foreground rail must
     // never acquire the wall colour behind it just because the sample straddles a silhouette.
@@ -189,7 +198,7 @@ float3 ResolveHistory(int2 p, float2 size, float3 current, float3 lo, float3 hi)
         confidence += tap;
     }
     if (confidence < 0.06)
-        return current;
+        return 0;
     history /= confidence;
     // Bound the colour to the current neighbourhood, and reject lighting cuts or
     // moving objects with no motion vectors even when they have similar depth.
@@ -198,7 +207,7 @@ float3 ResolveHistory(int2 p, float2 size, float3 current, float3 lo, float3 hi)
     float mismatch = max(excess.x, max(excess.y, excess.z));
     float weight = 0.72 * smoothstep(10,24,1/local.w) * smoothstep(0.06,0.7,confidence)
         * (1-smoothstep(40,96,motion)) * (1-smoothstep(0.018,0.075,mismatch));
-    return lerp(current, clipped, weight);
+    return float4(clipped, weight);
 }
 #endif
 
@@ -222,16 +231,16 @@ float4 ps_main(Interpolants input) : SV_Target
     // Keep the original contrast threshold up close. A D24 value has to be
     // unprojected first because a unit of device depth is not a unit of distance.
     float z = CurrentDepth.Load(int3(p, 0));
+    float3 lo = min(original.rgb, min(min(left, right), min(up, down)));
+    float3 hi = max(original.rgb, max(max(left, right), max(up, down)));
+    float4 history = ResolveHistory(p, size, z, lo, hi);
+    [branch] if (history.a > 0.05)
+        return float4(lerp(original.rgb, history.rgb, history.a), original.a);
     float4 clip = float4(input.position.xy / size * float2(2,-2) + float2(-1,1), z, 1);
     float inverseDistance = dot(InverseCurrent[3], clip);
     distant = smoothstep(12, 25, rcp(max(inverseDistance, 0.00001)));
 #endif
     float3 color = SpatialEdge(p, limit, original.rgb, left, right, up, down, distant);
-#ifdef TQ_TEMPORAL
-    float3 lo = min(original.rgb, min(min(left, right), min(up, down)));
-    float3 hi = max(original.rgb, max(max(left, right), max(up, down)));
-    color = ResolveHistory(p, size, color, lo, hi);
-#endif
     return float4(color, original.a);
 }
 )";

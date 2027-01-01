@@ -1,14 +1,48 @@
 {
-  "revision": "TextureQuest 1.13.32 compressed material reader and custom Marr maps",
+  "revision": "TextureQuest 1.13.34",
+  "integration_base_commit": "6638e8d678aa58e0b0797a5b7e4b5d1d01234889",
   "native_release_asset": {
-    "bytes": 489472,
-    "sha256": "71615616025c45422814739c4754138c134f0ae5e3db8ba1d5c74cd53cbb0d3f"
+    "bytes": 497152,
+    "sha256": "1bfcc07db02d83aa742025c3853fbd6e65f27a4244433225119423855a08fd88"
+  },
+  "compile_targets": [
+    "addon.cpp",
+    "deps/libdeflate/lib/deflate_decompress.c",
+    "deps/libdeflate/lib/zlib_decompress.c",
+    "deps/libdeflate/lib/adler32.c",
+    "deps/libdeflate/lib/utils.c",
+    "deps/libdeflate/lib/x86/cpu_features.c"
+  ],
+  "build": {
+    "exit_code": 0,
+    "command": {
+      "bytes": 1147,
+      "sha256": "57efef47eac17fbdd458ae49feeb998f767c2998a6ae5a7435e5e6dfc4fd4fdf"
+    },
+    "log": {
+      "bytes": 71060,
+      "sha256": "5f99d6c1ad08f2c331b6b28846d16e28076916257e562c857e3dd911ae718319"
+    }
+  },
+  "previous_release": {
+    "revision": "TextureQuest 1.13.32 compressed material reader and custom Marr maps",
+    "native_release_asset": {
+      "bytes": 489472,
+      "sha256": "71615616025c45422814739c4754138c134f0ae5e3db8ba1d5c74cd53cbb0d3f"
+    }
+  },
+  "qualification": "Two-worker texture streaming, 1 GiB bounded session cache and stock-first DX11 views. Verified reader and driver fallbacks, mip readback and cancellation.",
+  "build_validation": {
+    "strict_w4_wx": true,
+    "warnings": 0,
+    "actual_showIncludes": true,
+    "game_validated": false
   },
   "actual_compiled_files": [
     {
       "name": "addon.cpp",
-      "bytes": 52890,
-      "sha256": "f34749c39ddd1cac6d52c2d49709a1d29c0bc7c26f80a07e1fb7f06e07da3f68"
+      "bytes": 43636,
+      "sha256": "79731b58bd814d50fb34285ba1df9f3c91a609381a4579ebe8a72619a33586ce"
     },
     {
       "name": "aio_controller.hpp",
@@ -27,8 +61,8 @@
     },
     {
       "name": "dds_reader.hpp",
-      "bytes": 6052,
-      "sha256": "6fad0799cc0c867accd310f2ca02e58d9623db5925efca45a0feaa598d4e6cc6"
+      "bytes": 7248,
+      "sha256": "027061af301e39206efa2b0491af63fda45951767d67fbf9d43815e20c720b90"
     },
     {
       "name": "deps/imgui/imconfig.h",
@@ -206,19 +240,14 @@
       "sha256": "808cf183f136c5826a32631251116bf9127f53ad6f19752149086f3fcb1591da"
     },
     {
-      "name": "stock_copies.hpp",
-      "bytes": 1702,
-      "sha256": "2a83374832d8566e10091582e28e4dba23340cf02bf7d3ea3c9c197084d6d951"
-    },
-    {
-      "name": "stock_paks.hpp",
-      "bytes": 5461,
-      "sha256": "24897839fa717e15a8f0b9e8f4726cec7c6b70959fffd1f1ba957f7c96a3f510"
-    },
-    {
       "name": "texture_map.hpp",
       "bytes": 7687,
       "sha256": "0cd97abf790f16fd715cf1b53effa2e9b98083b155fc23d75ea6b3fa8a538b5e"
+    },
+    {
+      "name": "texture_stream.hpp",
+      "bytes": 15475,
+      "sha256": "ea1f012bc54bd5a47d379c2e3034a369fe10a43309f3d2209b8388530fb24f9b"
     },
     {
       "name": "texturequest_aio_api.h",
@@ -235,39 +264,5 @@
       "bytes": 2659,
       "sha256": "6f58bca9f972a8c30bde524de1c2f812b1e6e9354d69c3a6a70423a85d54142d"
     }
-  ],
-  "compile_targets": [
-    "addon.cpp",
-    "deps/libdeflate/lib/deflate_decompress.c",
-    "deps/libdeflate/lib/zlib_decompress.c",
-    "deps/libdeflate/lib/adler32.c",
-    "deps/libdeflate/lib/utils.c",
-    "deps/libdeflate/lib/x86/cpu_features.c"
-  ],
-  "integration_base_commit": "a2721f240ed388b0878ab81cbff1a8a1814e5ba1",
-  "build": {
-    "exit_code": 0,
-    "command": {
-      "bytes": 1224,
-      "sha256": "10c1ceb8062a8ff06a9716d3bd01df7dafdef20d80106277309f7d36b4d05a50"
-    },
-    "log": {
-      "bytes": 70353,
-      "sha256": "eec42aa5543ccd96973d30d7d45908ee25afd75f7cb2af8c65084da4395b7f46"
-    }
-  },
-  "previous_release": {
-    "revision": "TextureQuest 1.13.30 regular 1K material uploads",
-    "native_release_asset": {
-      "bytes": 483840,
-      "sha256": "d853a0f62995b2004ac7c70d12f8646888d63764e93260aefa1e847557967053"
-    }
-  },
-  "qualification": "MSVC /W4 /WX. Local DDS readback and lookup tests, including 4444 and BGRA. No live game validation.",
-  "build_validation": {
-    "strict_w4_wx": true,
-    "warnings": 0,
-    "actual_showIncludes": true,
-    "game_validated": false
-  }
+  ]
 }

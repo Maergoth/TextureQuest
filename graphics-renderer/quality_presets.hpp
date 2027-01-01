@@ -8,6 +8,7 @@ template<class Visitor> bool VisitSettings(unsigned index, Visitor visit) {
     case 0:
         visit("AnisotropicFiltering", true);
         visit("Anisotropy", 16);
+        visit("SceneAA", 0);
         visit("PointLightShadows", true);
         visit("CharacterShadows", false);
         visit("EmissiveLights", false);
@@ -25,6 +26,7 @@ template<class Visitor> bool VisitSettings(unsigned index, Visitor visit) {
     case 1:
         visit("AnisotropicFiltering", true);
         visit("Anisotropy", 16);
+        visit("SceneAA", 1);
         visit("PointLightShadows", true);
         visit("CharacterShadows", true);
         visit("EmissiveLights", true);
@@ -42,6 +44,7 @@ template<class Visitor> bool VisitSettings(unsigned index, Visitor visit) {
     case 2:
         visit("AnisotropicFiltering", true);
         visit("Anisotropy", 16);
+        visit("SceneAA", 1);
         visit("PointLightShadows", true);
         visit("CharacterShadows", true);
         visit("EmissiveLights", true);
@@ -59,6 +62,7 @@ template<class Visitor> bool VisitSettings(unsigned index, Visitor visit) {
     case 3:
         visit("AnisotropicFiltering", true);
         visit("Anisotropy", 16);
+        visit("SceneAA", 2);
         visit("PointLightShadows", true);
         visit("CharacterShadows", true);
         visit("EmissiveLights", true);
