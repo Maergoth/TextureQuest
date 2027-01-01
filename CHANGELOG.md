@@ -4,7 +4,14 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
-## 1.13.31 — Compressed 1K material cache
+## 1.13.32 — Ceremonial Tunic of Marr and compressed maps
+
+- The Ceremonial Tunic of Marr and items sharing its design now use three custom 2K maps. These give the scrollwork deeper relief and cleaner highlights. The sharpened Righteousness maps stay in place.
+- Texture pack 1.3.6 adds about 11 MB of downloads for a complete 1.3.5 setup. Each of the three files downloads separately.
+- The other 15,629 lighting maps stay compressed on disk. The graphics add-on expands them in memory as needed. A full set of texture files takes about 51.25 GB plus metadata.
+- Close EQ2 and finish upgrading the graphics add-on. Keep your data folder and choose **Verify / Update textures** to convert your existing 1K maps locally.
+
+## 1.13.31 — Compressed 1K material cache (local preview)
 
 - The launcher stores new 1K maps in individual lossless files. The updated graphics add-on expands a map in memory on first use. The comparison shortcut still uses the original detail levels.
 - The 15,632 maps use 23.37 GB on disk. A complete 1.3.5 texture cache uses about 51.2 GB, saving 64.05 GB. Leave additional space for metadata and temporary files. Download sizes are unchanged.

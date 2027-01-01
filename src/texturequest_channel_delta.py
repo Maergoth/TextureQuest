@@ -69,12 +69,26 @@ def materialize(source, delta, base, choices, validate_index):
     additions = []
     existing_ids = {n['released_binding']['id'] for n in base['named_textures']}
     patch_chunks = {c['name']: c for c in [*source['inherited_chunks'], *source['chunks']]}
+    bulk = delta.get('materials', [])
+    need(isinstance(bulk, list), 'Invalid material rows')
+    grouped_recipes = {r['id']: r for r in bulk}
     for item in overrides:
         row = item['recipe']
         key = row['id']
         old = recipes.get(key)
         need(key not in changed, 'Duplicate override')
-        if old is None:
+        if key in grouped_recipes:
+            # A repair can change the selected DDS without rewriting the
+            # original ZIP, whose full membership is still checked below.
+            prior = grouped_recipes[key]
+            need(old is None and key not in existing_ids and row['profile'] in one.MARR and
+                 version_number(source['minimum_app_version']) >= version_number(one.MARR_MIN_APP) and
+                 prior['object_sha256'] == item['previous_object_sha256'], 'Invalid grouped repair')
+            one.validate(row)
+            mutable = {'profile', 'target', 'payload', 'object_sha256'}
+            need({k:v for k,v in row.items() if k not in mutable} ==
+                 {k:v for k,v in prior.items() if k not in mutable}, 'Changed grouped source')
+        elif old is None:
             need(key not in existing_ids and item['previous_object_sha256'] is None and
                  version_number(source['minimum_app_version']) >= version_number(materials.MIN_APP),
                  'Unsupported new binding')
@@ -94,13 +108,13 @@ def materialize(source, delta, base, choices, validate_index):
             need(payload['chunk'] in patch_chunks, 'New generated payload lacks a patch transport')
             known_files[payload['sha256']] = payload
             physical[payload['chunk']][payload['entry']] = payload
-        recipes[key] = row
+        if key not in grouped_recipes:
+            recipes[key] = row
         changed[key] = row
     for chunk in patch_chunks:
         need(len(physical[chunk]) == 1, 'Repair ZIP membership differs')
 
     grouped = source.get('material_chunks', [])
-    bulk = delta.get('materials', [])
     shared = delta.get('material_aliases', [])
     need(isinstance(bulk, list) and isinstance(shared, list) and bool(bulk)==bool(grouped)==bool(shared),
          'Material inventory differs')
@@ -115,8 +129,8 @@ def materialize(source, delta, base, choices, validate_index):
             need(payload['chunk'] in names and known_files.setdefault(payload['sha256'],payload)==payload,
                  'Unexpected or conflicting material object')
             physical[payload['chunk']][payload['entry']] = payload
-            recipes[key] = row
-            additions.append(row)
+            recipes[key] = changed.get(key, row)
+            additions.append(recipes[key])
         for chunk in grouped:
             need(len(physical[chunk['name']])==chunk['objects'], 'Material ZIP membership differs')
     named = []

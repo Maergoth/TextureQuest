@@ -128,6 +128,8 @@ def write_release(args, folder, scratch):
     else:
         edits = core._json(args.changes.read_bytes())
         need(isinstance(edits,list) and edits, 'Provide at least one texture change')
+    grouped_ids = {r['id'] for r in bulk_rows}
+    by_name.update({(r['owner'],r['member']):r for r in bulk_rows if r['member'] in one.MARR_PINS})
     old_overrides = copy.deepcopy(current)
     carried_payloads = {o['sha256']:o for o in index['objects']}
     carried_payloads.update({e['recipe']['payload']['sha256']:e['recipe']['payload'] for e in current.values()})
@@ -181,7 +183,12 @@ def write_release(args, folder, scratch):
         if original_recipe and digest == original_recipe['object_sha256']:
             current.pop(rid, None)
             continue
-        if original_recipe:
+        if rid in grouped_ids:
+            need(version_number(args.minimum_app) >= version_number(one.MARR_MIN_APP), 'Marr needs a newer launcher')
+            local = stock_bytes(original_recipe,args.paks)
+            row, data = one.publish_marr(original_recipe,local,target)
+            need(assembler.assemble(local,data,row) == target, 'Grouped repair readback differs')
+        elif original_recipe:
             row, data = make_target(original_recipe,target,stock_bytes(original_recipe,args.paks),assembler)
         else:
             spec = dict(owner=key[0], member=key[1], source={'dds_sha256':materials.approval(*key)[1]})
@@ -200,9 +207,9 @@ def write_release(args, folder, scratch):
         current[rid] = dict(previous_object_sha256=original_recipe['object_sha256'] if original_recipe else None,recipe=row)
     need(grouped or current != old_overrides, 'No texture changes to publish')
     effective = [current[r['id']]['recipe'] if r['id'] in current else r for r in recipes.values()]
-    additions = [e['recipe'] for k,e in current.items() if k not in recipes]
+    additions = [e['recipe'] for k,e in current.items() if k not in recipes and k not in grouped_ids]
     effective.extend(additions)
-    effective.extend(bulk_rows)
+    effective.extend(current[r['id']]['recipe'] if r['id'] in current else r for r in bulk_rows)
     live = {r['payload']['chunk'] for r in effective}
     objects = {r['payload']['sha256']:r['payload'] for r in effective}
     targets = {r['object_sha256']:r['target'] for r in effective}

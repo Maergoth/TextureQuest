@@ -52,6 +52,34 @@ def sample(kind):
 
 
 class RegularMaterials(unittest.TestCase):
+    def test_marr_replaces_only_reviewed_inputs_and_preserves_every_original_level(self):
+        for member, (kind, _, _) in one.MARR_PINS.items():
+            with self.subTest(kind=kind):
+                prior, original, _, regular = sample(kind)
+                prior.update(one.spec('Char_B2.vpk', member, kind))
+                header = bytearray(regular[:128])
+                struct.pack_into('<II',header,12,2048,2048)
+                struct.pack_into('<I',header,28,10)
+                if kind != 'reflection':
+                    struct.pack_into('<I',header,20,8192)
+                level = np.frombuffer(regular,np.uint8,1024**2*4,128).reshape(1024,1024,4)
+                expected = bytes(header) + level.repeat(2,0).repeat(2,1).tobytes() + regular[128:]
+                with self.assertRaisesRegex(ValueError, 'Marr selection'):
+                    one.publish_marr(prior,original,expected)
+                with patch.dict(one.MARR_PINS,{member:(kind,sha(original),sha(expected))}):
+                    row, payload = one.publish_marr(prior,original,expected)
+                    self.assertEqual(one.assemble(original,payload,row), expected)
+                    self.assertNotIn(row['profile'],one.KINDS)
+                    self.assertEqual(row['target']['layout'][:3],[2048,2048,10])
+                    for change in (dict(owner='Other.vpk'),dict(member='other.dds'),
+                                   dict(object_sha256='0'*64),dict(profile=prior['profile'])):
+                        with self.assertRaises(ValueError):
+                            one.validate(dict(row,**change))
+                    with self.assertRaises(ValueError):
+                        one.assemble(original,payload[:-1],row)
+                    with self.assertRaisesRegex(ValueError,'native levels'):
+                        one.publish_marr(prior,original,expected[:-1]+b'x')
+
     def test_three_profiles_and_native_tails(self):
         for kind in one.PROFILES:
             with self.subTest(kind=kind):

@@ -1,8 +1,8 @@
 {
-  "revision": "TextureQuest 1.13.31 local compressed material reader",
+  "revision": "TextureQuest 1.13.32 compressed material reader and custom Marr maps",
   "native_release_asset": {
-    "bytes": 488960,
-    "sha256": "07af99ffb9ab36cde836e32a73b64aa1ea310fa51549df082307daef77947481"
+    "bytes": 489472,
+    "sha256": "71615616025c45422814739c4754138c134f0ae5e3db8ba1d5c74cd53cbb0d3f"
   },
   "actual_compiled_files": [
     {
@@ -192,8 +192,8 @@
     },
     {
       "name": "material_upload.hpp",
-      "bytes": 3791,
-      "sha256": "db70470140817f07aaa2091e106614c7915a891e1203f5109a44bf19d5788a61"
+      "bytes": 4397,
+      "sha256": "7a275e4ceb16539259102c4ee90507fc0639cb89523204c839748b57c51dac87"
     },
     {
       "name": "renderer_binding_probe.hpp",
@@ -252,8 +252,8 @@
       "sha256": "10c1ceb8062a8ff06a9716d3bd01df7dafdef20d80106277309f7d36b4d05a50"
     },
     "log": {
-      "bytes": 70689,
-      "sha256": "4c9c9d6038a397b32388efa0121a81f59e4d32e7e547a4dd345428db19b5abe7"
+      "bytes": 70353,
+      "sha256": "eec42aa5543ccd96973d30d7d45908ee25afd75f7cb2af8c65084da4395b7f46"
     }
   },
   "previous_release": {

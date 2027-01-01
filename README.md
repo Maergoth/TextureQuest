@@ -20,11 +20,11 @@ TextureQuest is a community texture pack for **EverQuest II Origins**. Its aim i
 
 The pack covers **40,978 texture names**, mostly at **1K or 2K**, with selected large creatures and heavily stretched surfaces at **4K**. Some names share the same texture. It covers equipment, characters, creatures and environments. The pack keeps the game's models and animations. Optional Graphical Effects below change lighting. Some fine detail is newly generated, and results vary by texture.
 
-## 1.13.31 Compressed surface detail, gloss and reflections
+## 1.13.32 Ceremonial Tunic of Marr and compressed maps
 
-Texture pack **1.3.5** includes **15,632 new 1K maps** for how surfaces catch the light. Righteousness keeps its 2K surface detail. The new maps use 23.37 GB of local space. The graphics add-on decompresses them on demand. A complete 1.3.4 setup needs 14.95 GB of texture downloads.
+Texture pack **1.3.6** gives the Ceremonial Tunic of Marr deeper relief and cleaner highlights. Its three custom 2K maps total **11 MB** of new texture downloads for players on 1.3.5. Righteousness keeps its sharpened detail.
 
-Keep your portable data folder. Close EQ2 and finish upgrading the graphics add-on, then select **Verify / Update textures** to compress existing maps. This can reclaim **64.05 GB** from a full 1.13.30 installation. [Changelog](CHANGELOG.md)
+The graphics add-on decompresses 15,629 other lighting maps on demand. Keep your portable data folder. Close EQ2, finish upgrading the graphics add-on, then select **Verify / Update textures**. Converting a full 1.13.30 cache can free around **64 GB**. [Changelog](CHANGELOG.md)
 
 ## 1.13.29 Righteousness and Grindhoof
 
@@ -147,7 +147,7 @@ are not guaranteed by controlled checks.
 3. Open TextureQuest, select your game folder, then click **Install graphics hook**. It downloads and prepares everything automatically.
 4. Launch EQ2 normally. **Numpad \*** switches Original/Upscaled; use **Shortcut** to change it.
 
-For a fresh installation, the launcher downloads about **32.6 GB** of generated and corrected channels from [TextureQuest-Textures](https://github.com/Maergoth/TextureQuest-Textures/releases/latest). It reads protected channels, headers and tails from your own game files and builds a **local cache of about 51.2 GB** plus a lookup map. Leave extra room for temporary files. Setup reuses verified files, leaves game PAKs unchanged and reconstructs textures only during preparation.
+For a fresh installation, the launcher downloads about **32.65 GB** of generated and corrected channels from [TextureQuest-Textures](https://github.com/Maergoth/TextureQuest-Textures/releases/latest). It reads protected channels, headers and tails from your own game files and builds a **local cache of about 51.25 GB** plus a lookup map. Leave extra room for temporary files. Setup reuses verified files and leaves game PAKs unchanged.
 
 **Install once, then launch normally.** ReShade loads the add-on when EQ2 starts, including after a reboot. No background watcher, service or startup task. TextureQuest can stay closed; keep the app, **data** and downloads in place.
 

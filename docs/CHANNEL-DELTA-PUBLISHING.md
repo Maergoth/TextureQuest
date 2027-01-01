@@ -10,6 +10,10 @@ For subsequent individual color repairs, omit the material flags and retain the 
 
 ## Inputs
 
+### Individual Marr replacements in 1.3.6
+
+Use the three reviewed 2K DDS targets, the previous selected 1K digests and `--minimum-app 1.13.32`. Omit the material staging flags. The normal, gloss and signed reflection maps each receive their own ZIP. The builder validates the original grouped selection, retains its ZIP membership and replaces only the three active recipes. The original game levels, control pixels and trailers are reconstructed locally. The assembly check must match each approved DDS byte for byte. Future releases can carry these overrides forward or use `revert_to_base` to select the original 1K maps again.
+
 Use the repository’s Python build environment, including the CPU codec and its dependencies. Obtain the previous published `channel-source.json` and its SHA-256 from the official release asset metadata. Keep a verified local copy of the full base `channel-index.json`. For a sparse predecessor, also obtain its small `channel-index.json`.
 
 List only textures whose selection is changing. Use the same archive and member strings as the full index. Relative DDS paths resolve against the changes file. The previous hash identifies the currently active selection, which may already be an override. The target hash identifies the approved DDS.

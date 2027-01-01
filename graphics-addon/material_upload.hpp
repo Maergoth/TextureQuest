@@ -14,10 +14,16 @@ inline bool MaterialSize(uint32_t w, uint32_t h, uint32_t mips) {
 // chain is stored at the end of the target, in the GPU's native representation.
 enum class MaterialKind { None, Normal, Gloss, Reflection };
 inline MaterialKind RegularMaterial(const TextureMap& map, const MapRow& r) {
-    if (!map.Loose || !MaterialSize(r.Width,r.Height,r.Mips) || r.TargetWidth!=1024 ||
-        r.TargetHeight!=1024 || r.TargetMips!=9 || r.StockMember>=map.Strings.size())
+    if (!map.Loose || !MaterialSize(r.Width,r.Height,r.Mips) || r.StockMember>=map.Strings.size())
         return MaterialKind::None;
     const std::string_view name(map.Strings.data()+r.StockMember,map.Strings.size()-r.StockMember);
+    if (r.Width==512 && r.TargetWidth==2048 && r.TargetHeight==2048 && r.TargetMips==10) {
+        if (r.Family==4 && name.starts_with("@tqmarr/normal/")) return MaterialKind::Normal;
+        if (r.Family==4 && name.starts_with("@tqmarr/gloss/")) return MaterialKind::Gloss;
+        if (r.Family==7 && name.starts_with("@tqmarr/reflection/")) return MaterialKind::Reflection;
+        return MaterialKind::None;
+    }
+    if (r.TargetWidth!=1024 || r.TargetHeight!=1024 || r.TargetMips!=9) return MaterialKind::None;
     if (r.Family==4 && name.starts_with("@tq1k/normal/")) return MaterialKind::Normal;
     if (r.Family==4 && name.starts_with("@tq1k/gloss/")) return MaterialKind::Gloss;
     if (r.Family==7 && name.starts_with("@tq1k/reflection/")) return MaterialKind::Reflection;
@@ -65,7 +71,9 @@ inline bool GlossKey(const Layout& layout, const Subresource* levels, XXH128_has
 // Quantize one identical scalar across all four nibbles. No format change
 // is exposed to the game, including when switching to the original view.
 inline bool PackGloss(const unsigned char* data, uint64_t bytes, std::vector<unsigned char>& dst) {
-    if (!data || !bytes || bytes % 4 || bytes > (6u<<20)) return false;
+    // The only larger upload is Marr's 2048 through 4 pixel scalar chain.
+    constexpr uint64_t marrBytes = 4ull * (2048*2048-2*2) * 4 / 3;
+    if (!data || !bytes || bytes % 4 || (bytes > (6u<<20) && bytes!=marrBytes)) return false;
     try { dst.resize(size_t(bytes/2)); } catch (const std::bad_alloc&) { return false; }
     for (size_t i=0; i<bytes/4; ++i) {
         const auto* v = data+i*4;

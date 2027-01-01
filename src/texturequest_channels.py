@@ -101,7 +101,7 @@ def validate_index(index, source, choices):
         core._name(row['owner']);core._member(row['member'])
         need(row['id']==sha((row['owner'].lower()+'\0'+row['member']).encode()) and valid_sha(row['object_sha256']), 'Channel recipe identity')
         source_layout=row['source']['layout'];target_layout=row['target']['layout']
-        bulk = row.get('profile') in one.KINDS
+        bulk = row.get('profile') in one.ALL_KINDS
         detail = bulk or row.get('profile') in (materials.NORMAL, materials.GLOSS)
         if bulk:
             one.validate(row)
