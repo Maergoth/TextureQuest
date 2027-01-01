@@ -23,7 +23,7 @@ template<bool PointOnly,class R,class First,class...Rest,R(*Fn)(First,Rest...)>
 struct WorkGuard<Fn,PointOnly> {
     static R Call(First first,Rest...rest){
         // Only resource invalidation callbacks use PointOnly. They must still
-        // see writes during a short comparison. Draws stay fully disabled.
+        // see writes while the scene is paused. Draws stay fully disabled.
         if(!(PointOnly?(Work.Point()||Comparison.Active()):Work.Tracking())){
             if constexpr(!std::is_void_v<R>)return R{};else return;
         }

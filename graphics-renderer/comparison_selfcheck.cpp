@@ -24,6 +24,9 @@ static void Scenario(ID3D11Device* dev, UINT duration, int problem)
     auto& hold=Comparison;
     const auto handle=reinterpret_cast<uintptr_t>(target.Get());
     const auto settings=TQLightingSettingsIdentity(true);
+    const auto pauseAt=std::chrono::steady_clock::time_point{}+std::chrono::seconds(10);
+    const auto resumeAt=pauseAt+std::chrono::milliseconds(duration);
+    constexpr auto loading=shadowmaps::LOADING_FRAMES;
     Managed.Request(1);
     Managed.Commit(true);
     shadows::CommitWorldWork(PointWork|SunWork|AOWork);
@@ -37,6 +40,10 @@ static void Scenario(ID3D11Device* dev, UINT duration, int problem)
     shadowmaps::Lights[17].BuiltFrame=77;
     shadowmaps::Lights[17].CasterKeys.insert(11);
     glow::Emitters[21].LastSeen=79;
+    ComPtr<ID3D11Buffer> projected;
+    D3D11_BUFFER_DESC bd{};bd.ByteWidth=64;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    Require(SUCCEEDED(dev->CreateBuffer(&bd,nullptr,&projected)),"projected shadow resource");
+    projected_shadows::Buffer=projected;
     const auto epoch=particle_emission::Epoch;
     std::vector<particle_field_policy::Cell> cells(4);
     for(int i=0;i<4;++i) {
@@ -48,9 +55,9 @@ static void Scenario(ID3D11Device* dev, UINT duration, int problem)
     last.LightBufferReleased=1;
     Require(!lightbuffer::CanCompareLights(),"unstable scene");
     last.LightBufferReleased=0;
-    Require(hold.Begin(handle,settings,1000,lightbuffer::CanCompareLights()),"enter comparison");
+    Require(hold.Begin(handle,settings,lightbuffer::CanCompareLights()),"enter comparison");
     Managed.Commit(false);
-    shadows::CommitWorldWork(0,true);
+    shadows::CommitWorldWork(0,true,pauseAt);
     Require(!Work.Tracking()&&!Work.Point()&&!Managed.Enabled(),"disabled draws");
     Require(!shadowmaps::MovingMapUsed[1]&&!shadowmaps::particle_moving::Maps[0].valid,"moving maps invalidated");
     Require(shadowmaps::Lights.size()==1 && lightbuffer::LightBuffer==target,"original mode hold");
@@ -58,26 +65,34 @@ static void Scenario(ID3D11Device* dev, UINT duration, int problem)
         ComPtr<ID3D11Resource> bound;
         hold.Observe(reinterpret_cast<uintptr_t>(lightbuffer::GetResource(reinterpret_cast<uintptr_t>(rtv.Get()),bound)));
     };
-    for(unsigned t=8;t<duration && t<3000;t+=8) {
+    for(unsigned t=8;t<duration;t+=8) {
         observe();
-        Require(hold.Advance(handle,settings,1000+t,false,true)==Decision::Hold,"dropped matching frame");
+        Require(hold.Advance(handle,settings,false,true,loading)==Decision::Hold,"dropped matching frame");
+    }
+    Require(particle_emission::Seconds(resumeAt)==10.0,"hold observation clock");
+    if(problem==1 || problem==5) {
+        for(unsigned i=1;i<loading;++i)
+            Require(hold.Advance(handle,settings,true,true,loading)==Decision::Hold,"wait for target confirmation");
     }
     if(problem!=1)observe();
     Managed.Request(1);
-    auto result=hold.Advance(problem==2?handle+1:handle,problem==3?settings+1:settings,1000+duration,true,problem!=4);
-    const bool success=!problem && duration<3000;
-    Require(result==(success?Decision::Resume:Decision::Discard)&&!hold.Active(),"comparison decision");
+    auto result=hold.Advance(problem==2?handle+1:handle,problem==3?settings+1:settings,true,problem!=4,loading);
+    const bool success=problem==0 || problem==5;
+    const auto expected=success ? Decision::Resume : (problem<=2 ? Decision::LostScene : Decision::Changed);
+    Require(result==expected&&!hold.Active(),"comparison decision");
     Managed.Commit(true);
-    shadows::CommitWorldWork(PointWork|AOWork|SunWork,result==Decision::Resume);
+    shadows::CommitWorldWork(PointWork|AOWork|SunWork,result==Decision::Resume,resumeAt);
     if(success) {
         Require(shadowmaps::Lights.at(17).BuiltFrame==77&&shadowmaps::Casters.contains(11)&&
                 shadowmaps::Lights.at(17).CasterKeys.contains(11) && glow::Emitters.contains(21),"light and caster history");
         Require(particle_emission::Epoch==epoch&&particle_emission::Retained.Size()==4,"retained particles");
-        Require(particle_emission::Retained.Keys(epoch,10+duration*.001).size()==4,"retention before expiry");
-        Require(particle_emission::Retained.Keys(epoch,13.0).empty(),"expiry unchanged");
+        Require(projected_shadows::Buffer==projected,"reused projected shadow resources");
+        Require(particle_emission::Retained.Keys(epoch,particle_emission::Seconds(resumeAt)).size()==4,"retained on resume");
+        Require(particle_emission::Retained.Keys(epoch,particle_emission::Seconds(resumeAt+std::chrono::seconds(3))).empty(),"active expiry");
     } else {
         Require(shadowmaps::Lights.empty()&&shadowmaps::Casters.empty()&&glow::Emitters.empty()&&
-            particle_emission::Retained.Size()==0&&particle_emission::Epoch!=epoch&&!lightbuffer::LightBuffer,"stale scene");
+            particle_emission::Retained.Size()==0&&particle_emission::Epoch!=epoch&&!lightbuffer::LightBuffer&&
+            !projected_shadows::Buffer,"stale scene");
     }
     shadows::CommitWorldWork(0);
     Managed.Commit(false);Managed.Request(0);
@@ -88,10 +103,10 @@ int main() {
     ComPtr<ID3D11Device> d;
     Require(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,
         &d,nullptr,nullptr)),"software DX11");
-    for(auto duration : {844u,1955u,2999u,3000u,7100u})Scenario(d.Get(),duration,0);
-    for(int failure=1;failure<=4;++failure)Scenario(d.Get(),844,failure);
-    tq_world::Comparison.Begin(1,1,10,true);tq_world::Comparison.Cancel();
-    Require(tq_world::Comparison.Advance(1,1,11,true,true)==Decision::Idle,"device change");
-    std::cout<<"PASS "<<checks<<" checks, 9 DX11 scenarios. Preserved the light, caster and four particle sources at 844/1955 ms, "
-        "dropped history on timeout, missed target, replacement, settings change and capture."<<std::endl;
+    for(auto duration : {502u,606u,1111u,1955u,2999u,3000u,6136u,7100u,60000u,600000u,3600000u})Scenario(d.Get(),duration,0);
+    for(int problem=1;problem<=5;++problem)Scenario(d.Get(),6136,problem);
+    tq_world::Comparison.Begin(1,1,true);tq_world::Comparison.Cancel();
+    Require(tq_world::Comparison.Advance(1,1,true,true,shadowmaps::LOADING_FRAMES)==Decision::Idle,"device change");
+    std::cout<<"PASS "<<checks<<" checks, 16 DX11 scenarios. Same scene retained up to one simulated hour, "
+        "including 6136 ms and brief gaps. Cleared on loss, replacement, settings change and capture."<<std::endl;
 }

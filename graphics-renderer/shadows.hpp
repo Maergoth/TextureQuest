@@ -3652,7 +3652,7 @@ static void PausePointScene()
 {
     // Keep static geometry, slot ownership and measured light sources. A
     // moving shadow or projected draw from before the pause is never reused.
-    projected_shadows::Reset();
+    projected_shadows::Invalidate(); // keep the already-compiled shaders and allocated maps
     for(auto &map:shadowmaps::particle_moving::Maps) map.valid=false;
     std::fill(std::begin(shadowmaps::MovingMapUsed),std::end(shadowmaps::MovingMapUsed),false);
     shadowmaps::MovingCasters.clear();shadowmaps::MovingWorlds.clear();
@@ -3661,12 +3661,22 @@ static void PausePointScene()
     AddedMarkFrame=UINT64_MAX;
 }
 
-static void CommitWorldWork(std::uint32_t mask, bool keepPointHistory=false)
+static void CommitWorldWork(std::uint32_t mask, bool keepPointHistory=false,
+    std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now())
 {
     const auto transition=tq_world::Work.Commit(mask);
     if(transition.ResetScene())lightbuffer::SuspendScene(keepPointHistory);
     if(transition.ResetPoint()) {
-        if(keepPointHistory)PausePointScene();
+        if(keepPointHistory) {
+            if(mask&tq_world::PointWork) particle_emission::HistoryClock.Resume(now);
+            else {
+                particle_emission::HistoryClock.Pause(now);
+                // An old GPU packet cannot become a fresh observation when the clock resumes.
+                if(particle_emission::Frame.busy || particle_emission::Frame.collecting)
+                    particle_emission::Frame.ledger.Reject();
+            }
+            PausePointScene();
+        }
         else SuspendPointScene();
     }
     if(transition.TrackingChanged()&&!mask)capture::ClearBindings();

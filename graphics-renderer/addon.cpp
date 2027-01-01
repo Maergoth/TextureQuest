@@ -448,16 +448,22 @@ static void TQWorldBoundary(command_queue*queue,swapchain*,const rect*,const rec
     const auto work=tq_world::WorldMask(shadows::SelectedWorldFeatures(),wanted,capture::State==capture::Phase::Capturing);
     bool keepLights=false;
     if(tq_world::Comparison.Active()) {
+        using Decision=tq_world::LightingComparison::Decision;
         const auto decision=tq_world::Comparison.Advance(
             reinterpret_cast<uintptr_t>(lightbuffer::LightBuffer.Get()),TQLightingSettingsIdentity(true),
-            GetTickCount64(),wanted,!(work&tq_world::CaptureWork) && (!wanted || (work&tq_world::PointWork)));
-        if(decision==tq_world::LightingComparison::Decision::Discard) {
+            wanted,!(work&tq_world::CaptureWork) && (!wanted || (work&tq_world::PointWork)),shadowmaps::LOADING_FRAMES);
+        if(decision==Decision::Hold && wanted) return; // wait for a confirmed scene or loading screen
+        if(decision==Decision::LostScene || decision==Decision::Changed) {
             lightbuffer::SuspendScene();
             shadows::SuspendPointScene();
-            reshade::log::message(reshade::log::level::info,"Lighting comparison expired or scene changed; rebuilding");
-        } else if(decision==tq_world::LightingComparison::Decision::Resume) {
+            reshade::log::message(reshade::log::level::info,decision==Decision::LostScene ?
+                "Lighting history cleared: native scene lost" : "Lighting history cleared: graphics selection changed");
+        } else if(decision==Decision::Resume) {
             keepLights=true;
-            reshade::log::message(reshade::log::level::info,"Lighting comparison resumed with existing light sources and static shadows");
+            char details[192];
+            sprintf_s(details,"Lighting history resumed: %zu lamp and emitter records, %zu cached casters, %zu tracked particles",
+                shadowmaps::Lights.size(),shadowmaps::Casters.size(),particle_emission::Retained.Size());
+            reshade::log::message(reshade::log::level::info,details);
         }
     }
     if(wanted==was&&!samplerRetry&&filtering==lastFiltering&&work==tq_world::Work.Mask())return;
@@ -468,7 +474,7 @@ static void TQWorldBoundary(command_queue*queue,swapchain*,const rect*,const rec
     // are never overwritten or persisted by this master control.
     if(was && !wanted && !work && tq_world::Work.Point() && !(tq_world::Work.Mask()&tq_world::CaptureWork)) {
         keepLights=tq_world::Comparison.Begin(reinterpret_cast<uintptr_t>(lightbuffer::LightBuffer.Get()),
-            TQLightingSettingsIdentity(true),GetTickCount64(),lightbuffer::CanCompareLights());
+            TQLightingSettingsIdentity(true),lightbuffer::CanCompareLights());
     }
     tq_world::Managed.Commit(wanted);
     const bool startTracking=!tq_world::Work.Tracking()&&work!=0;
