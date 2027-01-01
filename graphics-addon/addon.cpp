@@ -11,6 +11,7 @@
 #include "stock_copies.hpp"
 #include "stock_paks.hpp"
 #include "dds_reader.hpp"
+#include "material_upload.hpp"
 #include "effects_controller.hpp"
 #include "renderer_binding_probe.hpp"
 #include "dlss_controller.hpp"
@@ -156,6 +157,8 @@ bool CreateCopy(device* dev, const resource_desc& desc, const subresource_data* 
     entry.Stock = copy;
     entry.StockView = view;
     entry.StockBytes = ChainBytes(tq::FamilyOf(uint32_t(desc.texture.format)), desc.texture.width, desc.texture.height, desc.texture.levels);
+    if (desc.texture.format == format::b4g4r4a4_unorm)
+        entry.StockBytes = ChainBytes(4, desc.texture.width, desc.texture.height, desc.texture.levels)/2;
     return true;
 }
 
@@ -225,21 +228,35 @@ bool OnCreateResource(device* dev, resource_desc& desc, subresource_data* initia
     if (desc.type != resource_type::texture_2d || !initial_data || desc.texture.depth_or_layers != 1 || !desc.texture.levels ||
         desc.texture.levels > 16 || (desc.flags & resource_flags::cube_compatible) == resource_flags::cube_compatible)
         return false;
-    const uint32_t family = tq::FamilyOf(uint32_t(desc.texture.format));
+    const bool packed = desc.texture.format == format::b4g4r4a4_unorm;
+    const uint32_t family = packed ? 4 : tq::FamilyOf(uint32_t(desc.texture.format));
     const tq::Layout layout{desc.texture.width, desc.texture.height, desc.texture.levels, family};
     if (!family || !Global->Map.Layouts.contains(layout))
         return false;
     tq::Subresource levels[16];
     for (uint32_t mip = 0; mip < desc.texture.levels; ++mip)
         levels[mip] = {initial_data[mip].data, initial_data[mip].row_pitch};
-    const tq::MapRow* row = Global->Map.Find(tq::Fingerprint(layout, levels), layout);
+    XXH128_hash_t key;
+    if (packed) {
+        if (!tq::GlossKey(layout, levels, key)) return false;
+    } else {
+        key = tq::Fingerprint(layout, levels);
+    }
+    const tq::MapRow* row = Global->Map.Find(key, layout);
     if (!row)
         return false;
+    const bool material = tq::IsMaterial(Global->Map,*row);
+    if (packed && !material) return false;
     const unsigned char* pixels = Global->Reader->Read(*row);
     if (!pixels || ChainBytes(family, row->TargetWidth, row->TargetHeight, row->TargetMips) != row->PixelBytes) {
         if (Global->Failed++ == 0)
             Log(reshade::log::level::warning, "could not read a texture from the downloaded pack; it stays stock");
         return false;
+    }
+    if (packed) {
+        thread_local std::vector<unsigned char> converted;
+        if (!tq::PackGloss(pixels,row->PixelBytes,converted)) return false;
+        pixels = converted.data();
     }
     Pending.Row = row;
     Pending.Pixels = pixels;
@@ -251,15 +268,19 @@ bool OnCreateResource(device* dev, resource_desc& desc, subresource_data* initia
             Pending.Levels[mip] = initial_data[mip];
     }
     uint64_t offset = 0;
-    for (uint32_t mip = 0; mip < row->TargetMips; ++mip) {
+    // Keep the original subresource count for palette uploads. All native
+    // levels stay available in the verified DDS for the comparison toggle.
+    const uint32_t uploadMips = material ? row->Mips : row->TargetMips;
+    for (uint32_t mip = 0; mip < uploadMips; ++mip) {
         uint32_t row_bytes, rows;
         tq::LevelSize(family, row->TargetWidth, row->TargetHeight, mip, row_bytes, rows);
+        if (packed) row_bytes /= 2;
         initial_data[mip] = {const_cast<unsigned char*>(pixels + offset), row_bytes, row_bytes * rows};
         offset += uint64_t(row_bytes) * rows;
     }
     desc.texture.width = row->TargetWidth;
     desc.texture.height = row->TargetHeight;
-    desc.texture.levels = uint16_t(row->TargetMips);
+    desc.texture.levels = uint16_t(uploadMips);
     ++Global->Swapped;
     Global->SwappedBytes += row->PixelBytes;
     return true;
@@ -310,17 +331,32 @@ void StockWorker() {
         Replaced copy{job.Row, job.Generation};
         bool loaded = false;
         if (Global->Original) {
-            const size_t at = Global->Paks->Read(*job.Row, buffer);
             const tq::MapRow& row = *job.Row;
-            if (at && at + ChainBytes(row.Family, row.Width, row.Height, row.Mips) <= buffer.size()) {
+            const bool material = tq::IsMaterial(Global->Map,row);
+            const bool packed = job.Desc.texture.format == format::b4g4r4a4_unorm;
+            const size_t bytes = size_t(ChainBytes(row.Family,row.Width,row.Height,row.Mips));
+            const unsigned char* original = nullptr;
+            if (material) {
+                // The game's VPK stores one index per pixel. The local assembler
+                // preserved the expanded, original mip chain at the end of the DDS.
+                const auto* target = Global->Reader->Read(row);
+                if (target && row.PixelBytes >= bytes)
+                    original = target + (row.PixelBytes-bytes);
+            } else {
+                const size_t at = Global->Paks->Read(row,buffer);
+                if (at && at + bytes <= buffer.size()) original = buffer.data()+at;
+            }
+            std::vector<unsigned char> compact;
+            if (original && (!packed || tq::PackGloss(original,bytes,compact))) {
                 subresource_data levels[16];
                 tq::Subresource check[16];
-                uint64_t offset = at;
+                uint64_t offset = 0;
                 for (uint32_t mip = 0; mip < row.Mips; ++mip) {
                     uint32_t row_bytes, rows;
                     tq::LevelSize(row.Family, row.Width, row.Height, mip, row_bytes, rows);
-                    levels[mip] = {buffer.data() + offset, row_bytes, row_bytes * rows};
-                    check[mip] = {buffer.data() + offset, row_bytes};
+                    const uint32_t pitch = packed ? row_bytes/2 : row_bytes;
+                    levels[mip] = {packed ? compact.data()+offset/2 : const_cast<unsigned char*>(original+offset), pitch, pitch*rows};
+                    check[mip] = {original + offset, row_bytes};
                     offset += uint64_t(row_bytes) * rows;
                 }
                 const XXH128_hash_t key = tq::Fingerprint({row.Width, row.Height, row.Mips, row.Family}, check);

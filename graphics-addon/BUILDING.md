@@ -1,5 +1,7 @@
 # Building the TextureQuest add-on
 
+For 1.13.29 the native input list and core image are recorded in `RELEASE-NATIVE-SOURCE.json`. Use the same strict compilation flags and libraries below. Build `material_selfcheck.cpp` separately with the same include paths. Its arguments are a verified loose map, a locally reconstructed BGRA normal DDS and a locally reconstructed BGRA gloss DDS. It checks both stock upload representations, the original mip chains and invalid scalar inputs. These are CPU checks only.
+
 The 1.13.19 core image was built with VS18 x64/MSVC14.50.35717 from
 this release source. Its 477184-byte image is SHA256
 `70a412241f79746970f7ef0930ec81cc3f97e772a0c4a16d3eb00b9da9837151`.

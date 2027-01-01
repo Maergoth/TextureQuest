@@ -24,6 +24,14 @@ To restore the full base’s selected replacement, supply the same `owner`, `mem
 
 ## Build
 
+### Indexed armor materials
+
+Launcher 1.13.29 also supports the two approved Mistmoore Vanguard PF64 maps. Use the expanded BGRA DDS as the target. For a first addition, use a JSON null for `previous_object_sha256` and pass `--minimum-app 1.13.29`. Future changes use the selected DDS digest. Unchanged material files keep their prior URLs. Revert with the same member and current digest using `revert_to_base`.
+
+The material profiles pin the source name, digest, layout and role. The publisher sends only the two new levels of BGR normal data or a single gloss channel. Original normal control pixels, alpha, source mips and exporter tails come from local game data. The graphics map matches the expanded BGRA upload. The add-on also handles the equivalent four-bit gloss upload, preserves the client’s subresource count and reads the native levels for the original view. The map only replaces an exact upload match.
+
+Before approving another material, check every consumer and the compositor exclusions. A matching file format alone does not establish an appropriate role. Run the normal channel tests and the material self-check with the prepared map and both locally assembled targets.
+
 From the repository root, run the following command with the paths, digest and version for the release.
 
 ```text

@@ -1,4 +1,4 @@
-"""Build a sparse texture release offline. Only generated RGB channels leave the workspace."""
+"""Build a sparse texture release offline. Only generated channels leave the workspace."""
 import argparse
 import copy
 import hashlib
@@ -14,6 +14,7 @@ sys.path.insert(0, str(SRC))
 from texture_swapper import core
 import texturequest_channel_codec as codec
 import texturequest_channels as channels
+import texturequest_materials as materials
 import texturequest_graphics_catalog as catalog
 import texturequest_graphics_vpk as vpk
 from texturequest_latest import version_number
@@ -103,6 +104,8 @@ def write_release(args, folder, scratch):
 
     recipes = {r['id']:r for r in index['recipes']}
     by_name = {(r['owner'],r['member']):r for r in recipes.values()}
+    extra = {(r['recipe']['owner'],r['recipe']['member']):r['recipe']
+             for r in current.values() if r['recipe']['id'] not in recipes}
     edits = core._json(args.changes.read_bytes())
     need(isinstance(edits,list) and edits, 'Provide at least one texture change')
     old_overrides = copy.deepcopy(current)
@@ -134,12 +137,17 @@ def write_release(args, folder, scratch):
     assembler = codec.LocalAssembler(None,scratch,catalog)
     for edit in sorted(edits,key=lambda e:(e['owner'],e['member'])):
         key = edit['owner'],edit['member']
-        need(key in by_name and key not in seen, 'Unknown, unselected, or duplicate texture: ' + str(key))
+        need(key not in seen, 'Duplicate texture: ' + str(key))
         seen.add(key)
-        original_recipe = by_name[key]
-        rid = original_recipe['id']
-        active = current[rid]['recipe'] if rid in current else original_recipe
-        need(edit['previous_object_sha256'] == active['object_sha256'], 'Predecessor differs: ' + str(key))
+        original_recipe = by_name.get(key)
+        if original_recipe is None:
+            need(key in materials.APPROVED, 'Unknown, unselected, or duplicate texture: ' + str(key))
+            active = extra.get(key)
+            rid = materials.spec(*key)['id']
+        else:
+            rid = original_recipe['id']
+            active = current[rid]['recipe'] if rid in current else original_recipe
+        need(edit['previous_object_sha256'] == (active['object_sha256'] if active else None), 'Predecessor differs: ' + str(key))
         if edit.get('revert_to_base') is True:
             need('dds_path' not in edit and 'dds_sha256' not in edit, 'Revert cannot also provide a replacement')
             current.pop(rid, None)
@@ -148,12 +156,18 @@ def write_release(args, folder, scratch):
         target = path.read_bytes()
         digest = codec.sha(target)
         need(digest == edit['dds_sha256'], 'Approved DDS differs: ' + str(path))
-        if digest == active['object_sha256']:
+        if active and digest == active['object_sha256']:
             continue
-        if digest == original_recipe['object_sha256']:
+        if original_recipe and digest == original_recipe['object_sha256']:
             current.pop(rid, None)
             continue
-        row, data = make_target(original_recipe,target,stock_bytes(original_recipe,args.paks),assembler)
+        if original_recipe:
+            row, data = make_target(original_recipe,target,stock_bytes(original_recipe,args.paks),assembler)
+        else:
+            spec = dict(owner=key[0], member=key[1], source={'dds_sha256':materials.approval(*key)[1]})
+            local = stock_bytes(spec,args.paks)
+            row, data = materials.publish(*key,local,target)
+            need(assembler.assemble(local,data,row) == target, 'Added material readback differs')
         obj = row['payload']
         if obj['sha256'] in carried_payloads:
             row['payload'] = carried_payloads[obj['sha256']]
@@ -163,9 +177,11 @@ def write_release(args, folder, scratch):
             obj['chunk'] = chunk['name']
             carried_payloads[obj['sha256']] = obj
             files.append(chunk)
-        current[rid] = dict(previous_object_sha256=original_recipe['object_sha256'],recipe=row)
+        current[rid] = dict(previous_object_sha256=original_recipe['object_sha256'] if original_recipe else None,recipe=row)
     need(current != old_overrides, 'No texture changes to publish')
     effective = [current[r['id']]['recipe'] if r['id'] in current else r for r in recipes.values()]
+    additions = [e['recipe'] for k,e in current.items() if k not in recipes]
+    effective.extend(additions)
     live = {r['payload']['chunk'] for r in effective}
     objects = {r['payload']['sha256']:r['payload'] for r in effective}
     targets = {r['object_sha256']:r['target'] for r in effective}
@@ -177,6 +193,8 @@ def write_release(args, folder, scratch):
     new_source = dict(base,format=FORMAT,minimum_app_version=args.minimum_app,texture_version=args.version,base=base,
                       index=dict(pin(index_path),url=prefix+index_path.name),chunks=files,
                       inherited_chunks=[p for p in inherited.values() if p['name'] in live],
+                      named_texture_count=base['named_texture_count']+len(additions),
+                      selected_groups=len(effective),prepared_groups=len(effective),
                       unique_payload_count=len(objects),generated_payload_bytes=sum(o['bytes'] for o in objects.values()),
                       reconstructed_local_bytes=sum(128+t['mip_bytes']+t['tail_bytes'] for t in targets.values()),
                       compressed_download_bytes=sum(p['bytes'] for p in files),

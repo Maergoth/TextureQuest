@@ -18,6 +18,9 @@ from test_direct import fixture as legacy_manifest
 class GraphicsOnlyUI(Fixture):
     def setUp(self):
         super().setUp()
+        processes = patch('texturequest_processes.process_names', return_value=['test.exe'])
+        processes.start()
+        self.addCleanup(processes.stop)
         self.state = self.root / 'data'
         self.runtime = self.root / 'runtime'
         self.runtime.mkdir()

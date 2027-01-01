@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from texture_swapper import core
 from texturequest_latest import version_number
+import texturequest_materials as materials
 from texturequest_dds_source import REPOSITORY, need, validate_pin
 
 FORMAT = 'texturequest-generated-channels-overlay-v1'
@@ -52,19 +53,26 @@ def materialize(source, delta, base, choices, validate_index):
     physical = zip_members(base['objects'])
     known_files = {o['sha256']: o for o in base['objects']}
     changed = {}
+    additions = []
+    existing_ids = {n['released_binding']['id'] for n in base['named_textures']}
     patch_chunks = {c['name']: c for c in [*source['inherited_chunks'], *source['chunks']]}
     for item in overrides:
         row = item['recipe']
         key = row['id']
         old = recipes.get(key)
-        need(key not in changed and old and old['object_sha256'] == item['previous_object_sha256'],
-             'Override does not match a unique base recipe')
-        # The release replaces generated colors. Preserve the original identity,
-        # format, wrap, alpha policy and every other reconstruction setting.
-        fields = {'target', 'payload', 'object_sha256'}
-        need({k: v for k, v in row.items() if k not in fields} ==
-             {k: v for k, v in old.items() if k not in fields}, 'Override changed a source or reconstruction setting')
-        need(row['target']['layout'] == old['target']['layout'], 'Override target geometry changed')
+        need(key not in changed, 'Duplicate override')
+        if old is None:
+            need(key not in existing_ids and item['previous_object_sha256'] is None and
+                 version_number(source['minimum_app_version']) >= version_number(materials.MIN_APP),
+                 'Unsupported new binding')
+            materials.validate(row)
+            additions.append(row)
+        else:
+            need(old['object_sha256'] == item['previous_object_sha256'], 'Override does not match a unique base recipe')
+            fields = {'target', 'payload', 'object_sha256'}
+            need({k: v for k, v in row.items() if k not in fields} ==
+                 {k: v for k, v in old.items() if k not in fields}, 'Override changed a source or reconstruction setting')
+            need(row['target']['layout'] == old['target']['layout'], 'Override target geometry changed')
         payload = row['payload']
         previous_file = known_files.get(payload['sha256'])
         if previous_file is not None:
@@ -90,6 +98,9 @@ def materialize(source, delta, base, choices, validate_index):
             aliases[binding['id']] = dict(aliases[binding['id']], original=binding['object_sha256'],
                                           selected=replacement['object_sha256'])
         named.append(n)
+    for row in additions:
+        named.append(dict(recipe_id=row['id'], released_binding=row, runtime_target_sha256=row['object_sha256']))
+        aliases[row['id']] = dict(id=row['id'], original=row['object_sha256'], selected=row['object_sha256'])
     objects = {r['payload']['sha256']: r['payload'] for r in recipes.values()}
     counts = Counter(o['chunk'] for o in objects.values())
     all_chunks = [*patch_chunks.values(), *source['base']['chunks']]

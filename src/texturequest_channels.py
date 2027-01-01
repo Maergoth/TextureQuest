@@ -27,6 +27,7 @@ import texturequest_graphics_catalog as catalog
 import texturequest_graphics_vpk as vpk
 import texturequest_channel_codec as codec
 import texturequest_channel_delta as delta
+import texturequest_materials as materials
 
 _download = partial(download_archive, retry_bad_transport=True)
 
@@ -98,12 +99,17 @@ def validate_index(index, source, choices):
         core._name(row['owner']);core._member(row['member'])
         need(row['id']==sha((row['owner'].lower()+'\0'+row['member']).encode()) and valid_sha(row['object_sha256']), 'Channel recipe identity')
         source_layout=row['source']['layout'];target_layout=row['target']['layout']
+        detail = row.get('profile') in (materials.NORMAL, materials.GLOSS)
+        if detail:
+            materials.validate(row)
         for layout in (source_layout,target_layout):
             need(type(layout) is list and len(layout)==5 and all(type(v) is int for v in layout) and
-                 0<layout[0]<=4096 and 0<layout[1]<=4096 and 0<layout[2]<=13 and layout[3] in codec.PROFILES and layout[4]==1,'Unsupported channel geometry')
+                 0<layout[0]<=4096 and 0<layout[1]<=4096 and 0<layout[2]<=13 and
+                 (layout[3] in codec.PROFILES or (detail and layout[3]==6)) and layout[4]==1,'Unsupported channel geometry')
             catalog.mip_levels(tuple(layout))
-        need(source_layout[3:]==target_layout[3:] and row['profile']==codec.PROFILES[target_layout[3]] and
-             row['generated_channels']==['R','G','B'] and row['local_game_channels']==['A'],'Channel ownership/profile differs')
+        if not detail:
+            need(source_layout[3:]==target_layout[3:] and row['profile']==codec.PROFILES[target_layout[3]] and
+                 row['generated_channels']==['R','G','B'] and row['local_game_channels']==['A'],'Channel ownership/profile differs')
         need(row['payload']==pins.get(row['payload']['sha256']) and valid_sha(row['source']['dds_sha256']) and
              valid_sha(row['source']['fingerprint']),'Channel payload/source identity')
         need(type(row['wrap']) is list and len(row['wrap'])==2 and all(type(v) is bool for v in row['wrap']),'Invalid reconstruction wraps')

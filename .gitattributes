@@ -2,6 +2,8 @@ README.md text eol=lf
 CHANGELOG.md text eol=lf
 RELEASE-NOTES.md text eol=lf
 /graphics-addon/addon.cpp -text
+/graphics-addon/material_upload.hpp -text
+/graphics-addon/material_selfcheck.cpp -text
 /graphics-addon/texturequest_aio_api.h -text
 # Preserve the exact compiled/tested idle-path inputs and native source pins.
 /graphics-addon/effects_controller.hpp -text

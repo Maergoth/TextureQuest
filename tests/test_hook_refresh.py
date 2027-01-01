@@ -16,6 +16,10 @@ class HookRefresh(Fixture):
         base.mkdir(parents=True, exist_ok=True)
         temporary = patch.object(tempfile, 'tempdir', str(base)); temporary.start(); self.addCleanup(temporary.stop)
         super().setUp()
+        # Model a closed fixture independently of other clients on the host.
+        processes = patch('texturequest_processes.process_names', return_value=['test.exe'])
+        processes.start()
+        self.addCleanup(processes.stop)
         self.version = patch.object(graphics, 'APP_VERSION', '7.0.1'); self.version.start(); self.addCleanup(self.version.stop)
         stamp = patch.object(upgrade, 'VERSION', '7.0.1'); stamp.start(); self.addCleanup(stamp.stop)
         self.migration = upgrade.Upgrade(self.state, self.manager)

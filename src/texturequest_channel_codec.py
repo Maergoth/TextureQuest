@@ -9,6 +9,7 @@ from pathlib import Path
 import struct
 import sys
 import numpy as np
+import texturequest_materials as materials
 
 MAGIC = b'TQCH0001'
 HEADER = struct.Struct('<8s4I')
@@ -164,6 +165,8 @@ class LocalAssembler:
         need(list(layout) == recipe['source']['layout'] and
              self.catalog.fingerprint(layout, pixels) == recipe['source']['fingerprint'], 'Current game pixels differ')
         need(sha(payload) == recipe['payload']['sha256'] and len(payload) == recipe['payload']['bytes'], 'Generated payload checksum differs')
+        if recipe.get('profile') in (materials.NORMAL, materials.GLOSS):
+            return materials.assemble(original, payload, recipe)
         header, neutral, tail = self.baseline(original, recipe['target']['layout'], recipe['wrap'])
         policy=recipe.get('local_alpha_policy','EXACT_LEGACY_V1')
         need(policy in ('EXACT_LEGACY_V1','SOURCE_REFERENCE_LANCZOS4_BOX_V1'),'Unknown local alpha policy')
