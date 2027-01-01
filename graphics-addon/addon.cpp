@@ -12,6 +12,7 @@
 #include "renderer_binding_probe.hpp"
 #include "dlss_controller.hpp"
 #include "aio_controller.hpp"
+#include "reflex_primary.hpp"
 #include "fps_counter.hpp"
 #include "world_graphics_controller.hpp"
 #include "depth_demand_v1.hpp"
@@ -48,6 +49,8 @@ struct State {
     tq::EffectsController<effect_runtime> Effects;
     tq::DlssController<effect_runtime> DLSS;
     tq::AioController AIO;
+    tq::reflex::Primary Reflex;
+    std::atomic<bool> ReflexWithFG{true};
     tq::RuntimeFpsCounters FPS;
     tq::WorldGraphicsController WorldGraphics;
     tq::RendererBindingProbe RendererProbe;
@@ -195,6 +198,7 @@ void OnInitDevice(device* dev) {
 
 void OnDestroyDevice(device* dev) {
     if (!GameDevice(dev)) return;
+    Global->Reflex.Destroy(dev);
     Global->Stream->ForgetDevice(reinterpret_cast<uintptr_t>(dev));
     std::lock_guard lock(Global->Lock);
     std::erase_if(Global->Textures, [dev](const auto& item) { return item.second.Owner == dev; });
@@ -221,6 +225,26 @@ void OnPresent(command_queue* queue, swapchain* surface, const rect*, const rect
     Global->AIO.Reconcile(Global->Config.DLSS && Global->Config.DLSSBackend == "aio", original);
     auto* dev = queue->get_device();
     Global->Stream->Present(reinterpret_cast<uintptr_t>(dev), reinterpret_cast<ID3D11Device*>(dev->get_native()));
+}
+
+// After the real game's Present is our last boundary before control returns
+// to EQ2. Its input/simulation events are not exposed to add-ons. Deliberately
+// exclude the D3D12 compositor and never synthesize engine latency markers.
+void OnFinishPresent(command_queue* queue, swapchain* surface) {
+    if (!Global || !Global->Config.DLSS || Global->Config.DLSSBackend != "aio" ||
+        !queue || !surface || !surface->get_hwnd()) return;
+    auto* dev = queue->get_device();
+    if (!GameDevice(dev) || surface->get_device() != dev) return;
+    HWND window = static_cast<HWND>(surface->get_hwnd());
+    const bool foreground = GetForegroundWindow() == window && IsWindowVisible(window) && !IsIconic(window);
+    Global->Reflex.Finish(dev, reinterpret_cast<ID3D11Device*>(dev->get_native()),
+        reinterpret_cast<IDXGISwapChain*>(surface->get_native()), window, Global->AIO.Snapshot(),
+        Global->ReflexWithFG.load() && !Global->Original.load(), foreground, GetTickCount64());
+}
+
+void OnDestroySurface(swapchain* surface, bool resize) {
+    if (Global && !resize && surface && GameDevice(surface->get_device()))
+        Global->Reflex.Drop(reinterpret_cast<IDXGISwapChain*>(surface->get_native()));
 }
 
 bool OwnedEffectsEnabled() {
@@ -341,6 +365,9 @@ bool OwnedDepthAvailable(effect_runtime* runtime, unsigned phase,
 void OnInitEffectRuntime(effect_runtime* runtime) {
     if (!GameRuntime(runtime)) return;
     bool showFPS = true;
+    bool reflex = true;
+    reshade::get_config_value(nullptr, "TextureQuest", "ReflexWithFrameGen", reflex);
+    Global->ReflexWithFG = reflex;
     reshade::get_config_value(nullptr, "TextureQuest", "ShowFPS", showFPS);
     Global->FPS.Register(runtime);
     SetShowFPS(showFPS);
@@ -477,6 +504,23 @@ bool OnOverlayTechnique(effect_runtime* runtime, effect_technique technique) {
 
 enum class AioPanel { FrameGeneration, Advanced, Debug };
 
+const char* ReflexStatus(const tq::reflex::Snapshot& state) {
+    using tq::reflex::State;
+    if (state.CleanupPending) return "Driver release pending";
+    switch (state.Status) {
+    case State::Unsupported: return "Unavailable";
+    case State::External: return "Managed externally";
+    case State::Error: return "Driver error";
+    case State::Releasing: return "Waiting for driver";
+    case State::On:
+        if (state.Pacing && state.ObservedKnown && state.ObservedOn && state.GameSleep) return "Active";
+        break;
+    case State::Off: return "Standby";
+    default: break;
+    }
+    return "Requested";
+}
+
 void DrawAioControls(bool original, AioPanel panel) {
     const auto aio = Global->AIO.Snapshot();
     const auto& status = aio.Status;
@@ -522,6 +566,17 @@ void DrawAioControls(bool original, AioPanel panel) {
         }
     }
     if (panel == AioPanel::Advanced) {
+        bool reflex = Global->ReflexWithFG.load();
+        if (ImGui::Checkbox("NVIDIA Reflex with Frame Gen", &reflex)) {
+            Global->ReflexWithFG = reflex;
+            reshade::set_config_value(nullptr, "TextureQuest", "ReflexWithFrameGen", reflex);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Requests low-latency pacing on each real game frame during active Frame Gen.\n"
+                              "Pauses in Original mode or out of focus. No Boost or FPS cap.\n"
+                              "Requested means the driver has not confirmed low-latency mode.");
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", reflex ? ReflexStatus(Global->Reflex.Snapshot()) : "Off");
         static constexpr const char* neuralPresets[] = {"Preset 1 (Default)", "Preset 2", "Preset 3", "Custom"};
         int neural = options.NrPasses != 1 ? 3 : int(options.NrModel) - 1;
         if (component("Neural Rendering", TQAIO_NR, "##TQNeuralRendering", &neural, neuralPresets, 4)) {
@@ -552,6 +607,13 @@ void DrawAioControls(bool original, AioPanel panel) {
     if (changed && !Global->AIO.RequestControls(options))
         ImGui::TextDisabled("The DLSS setting could not be applied.");
     if (panel == AioPanel::Debug) {
+        const auto ref = Global->Reflex.Snapshot();
+        ImGui::Text("Reflex: %s   Successful pacing calls: %llu   NVAPI: %d",
+            Global->ReflexWithFG.load() ? ReflexStatus(ref) : "Off",
+            static_cast<unsigned long long>(ref.PacedFrames), ref.Code);
+        ImGui::TextDisabled("Driver mode: %s   Game sleep: %s",
+            !ref.ObservedKnown ? "unknown" : ref.ObservedOn ? "on" : "off",
+            !ref.ObservedKnown ? "unknown" : ref.GameSleep ? "yes" : "no");
         ImGui::Text("Game frame: %ux%u   Output: %ux%u", status.SourceWidth, status.SourceHeight, status.OutputWidth, status.OutputHeight);
         ImGui::Text("Completed: NR %llu / FG %llu",
             static_cast<unsigned long long>(status.NrFrames), static_cast<unsigned long long>(status.FgFrames));
@@ -702,6 +764,8 @@ void Start(HMODULE module, HMODULE reshadeModule) {
     reshade::register_event<reshade::addon_event::init_resource>(&OnInitResource);
     reshade::register_event<reshade::addon_event::destroy_resource>(&OnDestroyResource);
     reshade::register_event<reshade::addon_event::present>(&OnPresent);
+    reshade::register_event<reshade::addon_event::finish_present>(&OnFinishPresent);
+    reshade::register_event<reshade::addon_event::destroy_swapchain>(&OnDestroySurface);
     reshade::register_event<reshade::addon_event::init_device>(&OnInitDevice);
     reshade::register_event<reshade::addon_event::destroy_device>(&OnDestroyDevice);
     reshade::register_event<reshade::addon_event::init_effect_runtime>(&OnInitEffectRuntime);
@@ -740,6 +804,8 @@ void Stop() {
     reshade::unregister_event<reshade::addon_event::init_resource>(&OnInitResource);
     reshade::unregister_event<reshade::addon_event::destroy_resource>(&OnDestroyResource);
     reshade::unregister_event<reshade::addon_event::present>(&OnPresent);
+    reshade::unregister_event<reshade::addon_event::finish_present>(&OnFinishPresent);
+    reshade::unregister_event<reshade::addon_event::destroy_swapchain>(&OnDestroySurface);
     reshade::unregister_event<reshade::addon_event::init_device>(&OnInitDevice);
     reshade::unregister_event<reshade::addon_event::destroy_device>(&OnDestroyDevice);
     reshade::unregister_event<reshade::addon_event::init_effect_runtime>(&OnInitEffectRuntime);
@@ -760,6 +826,7 @@ void Stop() {
     Global->RendererProbe.Stop();
     Global->Effects.Clear();
     Global->DLSS.Clear();
+    Global->Reflex.Shutdown();
     Global->AIO.Clear();
     Global->WorldGraphics.Clear();
     Global->Shortcut->Stop();

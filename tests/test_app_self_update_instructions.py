@@ -10,9 +10,11 @@ class InstructionsPreserved(unittest.TestCase):
     def test_actual_instructions_menu_callback_works_without_app_update_browser_fallback(self):
         tree=ast.parse(Path(module.__file__).read_text(encoding='utf-8'))
         app=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='TextureQuestApp')
-        build=next(n for n in app.body if isinstance(n,ast.FunctionDef) and n.name=='build')
-        call=next(n for n in ast.walk(build) if isinstance(n,ast.Call) and any(k.arg=='label' and isinstance(k.value,ast.Constant) and k.value.value=='Instructions' for k in n.keywords))
-        callback=next(k.value for k in call.keywords if k.arg=='command')
+        build=next(n for n in app.body if isinstance(n,ast.FunctionDef) and n.name=='build_settings_menu')
+        call=next(n for n in ast.walk(build) if isinstance(n,ast.Call)
+                  and isinstance(n.func,ast.Name) and n.func.id=='item'
+                  and isinstance(n.args[1],ast.Constant) and n.args[1].value=='Instructions')
+        callback=call.args[2]
         with patch.object(module.webbrowser,'open') as browser:
             command=eval(compile(ast.fix_missing_locations(ast.Expression(callback)),'actual-instructions-menu','eval'),vars(module))
             command();browser.assert_called_once_with('https://github.com/Maergoth/TextureQuest#download-and-install')

@@ -31,6 +31,7 @@ class LauncherUI(unittest.TestCase):
             self.app = app_module.TextureQuestApp(self.root, self.folder / "data", startup_check=False)
 
     def tearDown(self):
+        self.app.banner.cancel(None)
         for callback in self.root.tk.call("after", "info"):
             self.root.after_cancel(callback)
         self.root.destroy()
@@ -42,14 +43,14 @@ class LauncherUI(unittest.TestCase):
         self.root.update_idletasks()
 
     def test_launch_requires_selected_game_executable_and_is_disabled_while_busy(self):
-        self.assertEqual(self.app.launch_button.cget("state"), "disabled")
+        self.assertEqual(str(self.app.menu.entrycget(self.app.menu_actions["play"], "state")), "disabled")
         self.app.game.set(str(self.folder))
-        self.assertEqual(self.app.launch_button.cget("state"), "disabled")
+        self.assertEqual(str(self.app.menu.entrycget(self.app.menu_actions["play"], "state")), "disabled")
         self.select_game()
-        self.assertEqual(self.app.launch_button.cget("state"), "normal")
+        self.assertEqual(str(self.app.menu.entrycget(self.app.menu_actions["play"], "state")), "normal")
         self.app.busy = "install"
         self.app.refresh_controls()
-        self.assertEqual(self.app.launch_button.cget("state"), "disabled")
+        self.assertEqual(str(self.app.menu.entrycget(self.app.menu_actions["play"], "state")), "disabled")
         with patch.object(app_module, "start_game") as launch:
             self.app.launch_game()
             launch.assert_not_called()
@@ -57,7 +58,7 @@ class LauncherUI(unittest.TestCase):
     def test_main_launch_uses_selected_folder_with_spaces(self):
         self.select_game()
         with patch.object(app_module, "start_game") as launch:
-            self.app.launch_button.invoke()
+            self.app.menu.invoke(self.app.menu_actions["play"])
         launch.assert_called_once()
         self.assertEqual(Path(launch.call_args.args[0]), self.game)
 

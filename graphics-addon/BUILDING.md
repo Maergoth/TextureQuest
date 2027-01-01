@@ -1,5 +1,20 @@
 # Building the TextureQuest add-on
 
+## Frame Gen and NVIDIA Reflex in 1.13.37
+
+`addon.cpp` routes ReShade's `finish_present` to `reflex_primary.hpp`. With
+foreground Frame Gen making progress, the primary DX11 game swap chain can
+request one `NvAPI_D3D_Sleep` after each successful real present. Generated
+output frames never trigger pacing. No engine input or simulation markers
+are available. This path uses neither Boost nor a frame cap.
+
+`reflex_driver.hpp` loads the system `nvapi64.dll` on demand. No NVIDIA DLL
+or import library ships with the add-on. `reflex_policy.hpp` respects existing
+pacing settings and releases its request on loss of focus, Original mode,
+stalled or disabled Frame Gen, and teardown. A successfully initialized NVAPI
+module stays resident until process exit. `reflex_selfcheck.cpp` uses injected
+test doubles to exercise the policy without measuring hardware latency.
+
 ## Background streaming in 1.13.34
 
 The add-on keeps the original DX11 texture intact. On a matched
@@ -46,11 +61,11 @@ The 1.13.19 core image was built with VS18 x64/MSVC14.50.35717 from
 this release source. Its 477184-byte image is SHA256
 `70a412241f79746970f7ef0930ec81cc3f97e772a0c4a16d3eb00b9da9837151`.
 `RELEASE-NATIVE-SOURCE.json` records the actual local translation units and
-headers captured by `/showIncludes`. The core no longer instantiates or calls
-Reflex driver control, and its top menu exposes Show FPS, Frame Gen and Quality Presets. Advanced holds
+headers captured by `/showIncludes`. That 1.13.19 build omitted Reflex driver
+control. Its top menu exposes Show FPS, Frame Gen and Quality Presets. Advanced holds
 individual controls; Debug holds diagnostics. Optional ABI1 exports supply native
 preset query/apply and split panels, with the old panel retained for compatibility.
-Historical low-latency helper files are not compilation inputs.
+The 1.13.19 build excluded the historical low-latency helpers.
 
 For a separate rebuild, use an x64 developer prompt and an isolated output
 directory. The release command used `/Brepro /std:c++20 /O2 /MT /EHsc /W4 /WX

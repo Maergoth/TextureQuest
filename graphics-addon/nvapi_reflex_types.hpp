@@ -23,6 +23,7 @@ using NvStatus = int32_t;
 inline constexpr NvStatus Ok = 0, NotSupported = -104, LibraryMissing = -2, Error = -1;
 inline constexpr uint32_t InitializeId = 0x0150e828, UnloadId = 0xd22bdd7e;
 inline constexpr uint32_t GetSleepStatusId = 0xaef96ca1, SetSleepModeId = 0xac1ca9e0;
+inline constexpr uint32_t SleepId = 0x852cd1d2;
 #pragma pack(push,8)
 struct SleepMode {
  uint32_t version; uint8_t bLowLatencyMode, bLowLatencyBoost;

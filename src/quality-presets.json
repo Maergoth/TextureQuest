@@ -1,6 +1,6 @@
 {
   "schema": "texturequest-quality-presets-v1",
-  "version": 7,
+  "version": 8,
   "default": "Low",
   "hardware_guidance": "Starting points for these GPU classes, not benchmarked FPS guarantees. Resolution, crowd size and other clients affect cost.",
   "presets": [
@@ -127,7 +127,7 @@
       "AmbientKept": 1.0,
       "TextureQuestSunSoftnessPreferenceRealSun": 1.6,
       "TextureQuestSunSoftnessUnits": 1,
-      "ParticleLightStrengthV3": 1.0,
+      "ParticleLightStrengthV3": 6.0,
       "ParticleLightStrengthUnits": 3
     }
   }

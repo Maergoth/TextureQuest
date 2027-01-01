@@ -177,23 +177,33 @@ V8_GRAPHICS_DEFAULT_PROFILES = {
     name: ('texturequest-' + name + '-settings-v8', dict(GRAPHICS_CORE_DEFAULTS))
     for name in _GRAPHICS_PROFILE_NAMES
 }
+# v9 made Low texture-only and added scene AA. Keep its 1.0 strength
+# for validating and restoring existing installations after the 6.0 change.
+V9_GRAPHICS_WORLD_DEFAULTS = dict(V8_GRAPHICS_WORLD_DEFAULTS)
+V9_GRAPHICS_WORLD_DEFAULTS.update({('EQ2Graphics', key): '0' for key in
+                                  ('AnisotropicFiltering', 'AmbientOcclusion', 'PointLightShadows', 'SceneAA')})
+V9_GRAPHICS_DEFAULT_PROFILES = {
+    name: ('texturequest-' + name + '-settings-v9', dict(GRAPHICS_CORE_DEFAULTS))
+    for name in _GRAPHICS_PROFILE_NAMES
+}
 from texturequest_quality import (values as _quality_values, fresh_values as _quality_fresh_values,
                                   SUN_ENABLE, SCENE_AA, OLD_LOW_ENABLED, legacy_low)
 GRAPHICS_WORLD_DEFAULTS = _quality_fresh_values()
 GRAPHICS_WORLD_DEFAULTS.update({key: value for key, value in _quality_values('Low').items()
                                 if key != SUN_ENABLE})
 GRAPHICS_DEFAULT_PROFILES = {
-    name: ('texturequest-' + name + '-settings-v9', dict(GRAPHICS_CORE_DEFAULTS))
+    name: ('texturequest-' + name + '-settings-v10', dict(GRAPHICS_CORE_DEFAULTS))
     for name in _GRAPHICS_PROFILE_NAMES
 }
-WORLD_V9 = frozenset(schema for name, (schema, _) in GRAPHICS_DEFAULT_PROFILES.items()
-                     if '-world' in name)
+WORLD_LOW_MIGRATIONS = frozenset(schema for profiles in (V9_GRAPHICS_DEFAULT_PROFILES, GRAPHICS_DEFAULT_PROFILES)
+                                 for name, (schema, _) in profiles.items() if '-world' in name)
 for _profiles, _world in ((V3_GRAPHICS_DEFAULT_PROFILES, V3_GRAPHICS_WORLD_DEFAULTS),
                           (V4_GRAPHICS_DEFAULT_PROFILES, V4_GRAPHICS_WORLD_DEFAULTS),
                           (V5_GRAPHICS_DEFAULT_PROFILES, V5_GRAPHICS_WORLD_DEFAULTS),
                           (V6_GRAPHICS_DEFAULT_PROFILES, V6_GRAPHICS_WORLD_DEFAULTS),
                           (V7_GRAPHICS_DEFAULT_PROFILES, V7_GRAPHICS_WORLD_DEFAULTS),
                           (V8_GRAPHICS_DEFAULT_PROFILES, V8_GRAPHICS_WORLD_DEFAULTS),
+                          (V9_GRAPHICS_DEFAULT_PROFILES, V9_GRAPHICS_WORLD_DEFAULTS),
                           (GRAPHICS_DEFAULT_PROFILES, GRAPHICS_WORLD_DEFAULTS)):
     for _profile in _profiles:
         _schema, _values = _profiles[_profile]
@@ -203,7 +213,8 @@ GRAPHICS_DEFAULT_SCHEMAS = {schema: values
     for profiles in (LEGACY_GRAPHICS_DEFAULT_PROFILES, V2_GRAPHICS_DEFAULT_PROFILES,
                      V3_GRAPHICS_DEFAULT_PROFILES, V4_GRAPHICS_DEFAULT_PROFILES,
                      V5_GRAPHICS_DEFAULT_PROFILES, V6_GRAPHICS_DEFAULT_PROFILES,
-                     V7_GRAPHICS_DEFAULT_PROFILES, V8_GRAPHICS_DEFAULT_PROFILES, GRAPHICS_DEFAULT_PROFILES)
+                     V7_GRAPHICS_DEFAULT_PROFILES, V8_GRAPHICS_DEFAULT_PROFILES,
+                     V9_GRAPHICS_DEFAULT_PROFILES, GRAPHICS_DEFAULT_PROFILES)
     for schema, values in profiles.values()}
 
 
@@ -305,8 +316,8 @@ def prepare_dlss_config(raw, *, profile='feeder'):
     if any(len(indices) > 1 for indices in rows.values()):
         raise ValueError('Duplicate affected DLSS settings; settings preserved.')
     preserved = _preserved_graphics_defaults(lines, values) if seed_only else set()
-    migrate = schema in WORLD_V9 and legacy_low(lines)
-    if schema in WORLD_V9 and not migrate and any(indices for (section, _), indices in rows.items()
+    migrate = schema in WORLD_LOW_MIGRATIONS and legacy_low(lines)
+    if schema in WORLD_LOW_MIGRATIONS and not migrate and any(indices for (section, _), indices in rows.items()
                                                  if section == 'EQ2Graphics'):
         # The renderer derives a missing AA choice from the actual saved tier.
         # Never write Low's AA into an existing Medium, High, Max or Custom profile.
@@ -379,7 +390,7 @@ def _validate(journal):
         key = (change['section'], change['key'])
         if key not in values or key in seen: raise ValueError('Unknown DLSS changed key.')
         seen.add(key)
-        legacy_switch = (journal['schema'] in WORLD_V9 and key in OLD_LOW_ENABLED
+        legacy_switch = (journal['schema'] in WORLD_LOW_MIGRATIONS and key in OLD_LOW_ENABLED
                          and change['before'] is not None)
         for field in ('before', 'after'):
             line = change[field]

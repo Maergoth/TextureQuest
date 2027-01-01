@@ -12,11 +12,11 @@
     }
   },
   "permission": "Redistribution permission confirmed by the TextureQuest maintainer on 2026-11-02 in this project chat; upstream author was present in voice. This records that permission, not an invented open-source license. Dependency licenses remain separate.",
-  "revision": "TextureQuest 1.13.35",
-  "integration_base_commit": "17853b8f66c10f2b1c5286b59d9dec5ab4d00950",
+  "revision": "TextureQuest 1.13.37",
+  "integration_base_commit": "9413279149a959f37be88e018609350aeed0d865",
   "native_release_asset": {
-    "bytes": 1341952,
-    "sha256": "35335115efc71c922b1aae8b1dca6357021ee4d4bf7ec52c19c90a9db77b8c4a"
+    "bytes": 1349632,
+    "sha256": "b7d9352cfe6a65a064b46d0add7e3526844094888d6b314ebb88006789095f65"
   },
   "compile_targets": [
     "addon.cpp"
@@ -28,18 +28,18 @@
       "sha256": "9d57cde0a809390368046392d581aa3030a5db093153130f9544032497339ebc"
     },
     "log": {
-      "bytes": 56471,
-      "sha256": "57036af9b502b9d4b219bebb516a28a9d8cd1380de02365b6332d5246f12e6ee"
+      "bytes": 56420,
+      "sha256": "495fd921482f2c85b9f984acce2b2358266ae040b37a1ce25feeff2449c5f8f8"
     }
   },
   "previous_release": {
-    "revision": "TextureQuest 1.13.34",
+    "revision": "TextureQuest 1.13.35",
     "native_release_asset": {
-      "bytes": 1330688,
-      "sha256": "d9a80987db5d76e7cb586dfcba00e61524f4f766c7217675cd460aab1a638403"
+      "bytes": 1341952,
+      "sha256": "35335115efc71c922b1aae8b1dca6357021ee4d4bf7ec52c19c90a9db77b8c4a"
     }
   },
-  "qualification": "Batched particle shadow clears, pipeline classification cache and AO sector masking. Texture-only Low, 512/768/1024 moving shadows, batched clears, selectable scene AA, current-frame AO, sun and moving shadow stability, retained lighting, emissive fast path and sparse background diagnostics. WARP and hardware scene, shader, motion, fallback and integration tests. No live-zone guarantee.",
+  "qualification": "Base-pass animated characters for particle lights. New profiles start at particle strength 6. Full-radius checks on the outer edge of wide sun shadows. Hardware and WARP edge tests, five particle depth readbacks and synthetic casters. Live zone appearance unverified.",
   "build_validation": {
     "strict_w4_wx": true,
     "warnings": 0,
@@ -134,8 +134,8 @@
     },
     {
       "name": "light_buffer.hpp",
-      "bytes": 176062,
-      "sha256": "5e058ce3206acedb5a5014b2611632a96b62b32102494a7f93890062b6a66dce"
+      "bytes": 176320,
+      "sha256": "1c4c4854f06c89b364dc3ff33271a14ed318486716ba43f6647880e91118c742"
     },
     {
       "name": "lighting_comparison.hpp",
@@ -184,8 +184,8 @@
     },
     {
       "name": "particle_emission.hpp",
-      "bytes": 49607,
-      "sha256": "7c241974aef0b733d58d9872f9b8376ca566c9b96ffdb570bbea7a3e4d5709eb"
+      "bytes": 49638,
+      "sha256": "72eb0edfce8cc5fdd60c2569764a707f10683296dc4f0e2bdd1efca5385d9351"
     },
     {
       "name": "particle_emission_policy.hpp",
@@ -230,7 +230,7 @@
     {
       "name": "particle_strength_settings.hpp",
       "bytes": 2382,
-      "sha256": "b8b0cecbed245d29ebcbb7c8e55805b124c57699a7051d7b33409d34bf5de093"
+      "sha256": "a029341a9f14cb87a0c307282736ef3939646d9ac37ee755a4a6424826f582cb"
     },
     {
       "name": "projected_shadow_admission.hpp",
@@ -250,7 +250,7 @@
     {
       "name": "quality_presets.hpp",
       "bytes": 4023,
-      "sha256": "6252682c8f03c8cede1f43702b24e20ff256eaff31f76c1cfeb7e6a284cba4a1"
+      "sha256": "cb8841711876c6e8981d632a9278adedcc4413cb73d00e8ef1e83f6adf2f6b1e"
     },
     {
       "name": "scene_aa.hpp",
@@ -269,13 +269,13 @@
     },
     {
       "name": "shadow_maps.hpp",
-      "bytes": 191378,
-      "sha256": "76056840c65b9e53a71411a5312cfc84dea8def1e6120ddedc5845defd69c04d"
+      "bytes": 194706,
+      "sha256": "a465091c519559ad9aa3fd248783bd1880b92e6eeeb939be1aed652d63d2fce3"
     },
     {
       "name": "shadows.hpp",
-      "bytes": 190761,
-      "sha256": "a2d8438f6b8a3e25ddcb9ae71065576c3aa90cbf92aa0a0b7b6d959522af601f"
+      "bytes": 190739,
+      "sha256": "642b403cf337f1ce834959412eb64bb974c06bba841db9e72a9a345092421251"
     },
     {
       "name": "sun_direction_policy.hpp",

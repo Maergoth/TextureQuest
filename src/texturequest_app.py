@@ -14,6 +14,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import webbrowser
 from urllib.error import URLError
+import texturequest_style as theme
+from texturequest_home import next_action
+from texturequest_style import BG, PANEL as WHITE, INK, MUTED, GREEN, GOLD, DARK, LINE, BUTTON, HOVER, ERROR
 import texturequest_network
 import texturequest_activity as activity
 from texturequest_version_check import error_message
@@ -48,9 +51,6 @@ except ImportError:
 VERSION = APP_VERSION
 SIDELOAD_WARNING = "We don't know what's more legal, replacing the game files or hooking the process. If Daybreak hates you, they might ban you. Be warned."
 UPDATES = "https://github.com/Maergoth/TextureQuest/releases/latest"
-BG, WHITE, INK, MUTED = "#10171e", "#19242e", "#edf3f6", "#99aab7"
-GREEN, DARK, GOLD, LINE = "#5bd6b0", "#10251e", "#a9ead4", "#2d3e4c"
-BUTTON, HOVER, ERROR = "#293b4a", "#354e60", "#ffa58d"
 INSTALL_SUCCESS_MESSAGE = "Textures Installed. Launch via the EQ2 EXE, not the launcher!"
 INSTALL_MODE_INFO = (
     ("Graphics hook", "graphics", "Loads with EQ2. Numpad * switches quality.",
@@ -133,8 +133,8 @@ class HoverInfo:
 def window_size(screen_width, screen_height, dpi):
     """Fit the compact dashboard inside the display, including desktop chrome."""
     scale = max(1.0, dpi / 96.0)
-    return (min(round(960 * scale), max(1, screen_width - round(48 * scale))),
-            min(round(640 * scale), max(1, screen_height - round(80 * scale))))
+    return (min(round(1000 * scale), max(1, screen_width - round(48 * scale))),
+            min(round(700 * scale), max(1, screen_height - round(80 * scale))))
 
 
 def resource(name):
@@ -191,7 +191,7 @@ def update_messages(result, app_version):
     else:
         app_text = "App update check unavailable." if app.get("status") == "unavailable" else "App updates have not been checked."
     if pack.get("status") == "verified":
-        pack_text = (f"New textures available: {pack['version']}. Download / Resume to prepare them." if pack["update_available"] else
+        pack_text = (f"New textures available: {pack['version']}. Choose Update TextureQuest." if pack["update_available"] else
                      f"Latest textures: {pack['version']}.")
     else:
         pack_text = "Texture update check unavailable." if pack.get("status") == "unavailable" else "Texture updates have not been checked."
@@ -346,219 +346,210 @@ class TextureQuestApp:
                            activeforeground=DARK if primary else INK, disabledforeground="#718491",
                            font=("Segoe UI Semibold", 10), relief="flat", borderwidth=0, cursor="hand2",
                            highlightthickness=1, highlightbackground=LINE, highlightcolor=GREEN, padx=14, pady=8)
+        button.bind("<Enter>", lambda _: button.configure(bg=HOVER) if button["state"] == "normal" and not primary else None)
+        button.bind("<Leave>", lambda _: button.configure(bg=BUTTON) if not primary else None)
         button.quest_primary = primary
         if track:
             self.controls.append(button)
         return button
 
     def button_state(self, button, enabled):
+        if hasattr(button, 'inactive'):
+            button.configure(state="normal" if enabled else "disabled", cursor="hand2" if enabled else "arrow",
+                             image=button.normal if enabled else button.inactive)
+            return
         button.configure(state="normal" if enabled else "disabled",
                          bg=GREEN if enabled and button.quest_primary else BUTTON,
                          fg=DARK if enabled and button.quest_primary else INK)
 
-    def card(self, parent, row, number, title):
-        outer = tk.Frame(parent, bg=WHITE, highlightbackground=LINE, highlightthickness=1)
-        outer.grid(row=row, column=0, sticky="nsew")
-        outer.columnconfigure(0, weight=1)
-        body = tk.Frame(outer, bg=WHITE, padx=16, pady=12)
-        body.grid(row=0, column=0, sticky="ew")
-        body.columnconfigure(0, weight=1)
-        heading = tk.Frame(body, bg=WHITE)
-        heading.grid(row=0, column=0, sticky="ew")
-        self.label(heading, number.zfill(2), size=9, bold=True, color=GREEN).pack(side="left", padx=(0, 9))
-        self.label(heading, title, size=11, bold=True).pack(side="left")
-        return body
-
     def build(self):
         style = ttk.Style(self.root)
         style.theme_use("clam")
-        style.configure("Quest.Horizontal.TProgressbar", troughcolor=LINE, background=GREEN,
-                        lightcolor=GREEN, darkcolor=GREEN, bordercolor=LINE,
-                        troughrelief="flat", borderwidth=0, thickness=7)
+        style.configure("Quest.Horizontal.TProgressbar", troughcolor="#091218", background="#e68b39",
+                        lightcolor=GOLD, darkcolor="#a14a17", bordercolor=LINE,
+                        troughrelief="flat", borderwidth=1, thickness=11)
         style.configure("Quest.Vertical.TScrollbar", background=BUTTON, troughcolor=BG,
                         arrowcolor=MUTED, borderwidth=0, arrowsize=10)
+        style.configure("Quest.TCombobox", background=BUTTON, fieldbackground=BG,
+                        foreground=INK, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE,
+                        arrowcolor=GOLD, padding=4)
+        style.map("Quest.TCombobox", fieldbackground=[("disabled", WHITE), ("readonly", BG)],
+                  foreground=[("disabled", MUTED), ("readonly", INK)],
+                  selectbackground=[("readonly", BG)], selectforeground=[("readonly", INK)])
+        self.root.option_add("*TCombobox*Listbox.background", BG)
+        self.root.option_add("*TCombobox*Listbox.foreground", INK)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", DARK)
         self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(1, weight=1)
+        self.root.rowconfigure(0, weight=1)
+        scale = max(1.0, self.root.winfo_fpixels("1i") / 96)
+        self.banner = theme.Masthead(self.root)
+        self.banner.grid(row=0, column=0, sticky="nsew")
+        theme.divider(self.root, 1)
 
-        header = tk.Frame(self.root, bg=BG, padx=22, pady=14)
-        header.grid(row=0, column=0, sticky="ew")
-        header.columnconfigure(0, weight=1)
-        brand = tk.Frame(header, bg=BG)
-        brand.grid(row=0, column=0, sticky="w")
-        self.label(brand, "TextureQuest", size=23, bold=True).pack(side="left")
-        self.label(brand, "EVERQUEST II", size=9, color=GREEN).pack(side="left", padx=(15, 0), pady=(8, 0))
-        tools = tk.Frame(header, bg=BG)
-        tools.grid(row=0, column=1, sticky="e")
-        self.version_label = self.label(tools, "App " + self.app_version, size=9, color=MUTED)
-        self.version_label.pack(side="left", padx=(0, 15))
-        self.changelog_button = self.button(tools, "What's new", self.open_changelog, track=False)
-        self.changelog_button.pack(side="left", padx=(0, 8))
-        self.menu_button = tk.Menubutton(tools, text="Settings  ▾", bg=BUTTON, fg=INK,
-            activebackground=HOVER, activeforeground=INK, relief="flat", cursor="hand2",
-            font=("Segoe UI", 9), padx=12, pady=7, highlightthickness=0)
-        self.menu_button.pack(side="left")
-        self.menu = tk.Menu(self.menu_button, tearoff=False, bg=WHITE, fg=INK,
-                            activebackground=GREEN, activeforeground=DARK, font=("Segoe UI", 10))
-        self.menu_button.configure(menu=self.menu)
-        self.menu.add_command(label="Verify installed textures", command=self.verify_installation)
-        self.menu.add_separator()
-        self.menu.add_command(label="Uninstall old Memory hook…", command=self.uninstall_legacy_loader)
-        self.legacy_uninstall_index = self.menu.index("end")
-        self.menu.add_command(label="Check for updates", command=self.check_updates)
-        self.menu.add_command(label="Reset ReShade shortcuts", command=self.repair_reshade_shortcuts)
-        self.menu.add_command(label="Instructions", command=lambda: webbrowser.open("https://github.com/Maergoth/TextureQuest#download-and-install"))
-        self.app_update_label = self.label(header, "App updates have not been checked.", color=MUTED, size=9, wraplength=700)
-        self.app_update_label.grid(row=1, column=0, sticky="ew", pady=(3, 0))
-        self.installer_update_button = self.button(header, "Get app update", self.open_app_update)
-        self.installer_update_button.grid(row=1, column=1, sticky="e", padx=(12, 0))
-        self.installer_update_button.grid_remove()
-
-        body = tk.Frame(self.root, bg=BG, padx=22)
-        body.grid(row=1, column=0, sticky="nsew")
-        body.columnconfigure(0, weight=1)
-        body.rowconfigure(1, weight=1)
-        game_card = self.card(body, 0, "1", "Game folder")
-        row = tk.Frame(game_card, bg=WHITE)
-        row.grid(row=1, column=0, sticky="ew", pady=(9, 0))
-        row.columnconfigure(0, weight=1)
-        self.game_entry = tk.Entry(row, textvariable=self.game, bg=BG, fg=INK, relief="flat",
-            insertbackground=GREEN, font=("Segoe UI", 10), highlightthickness=1,
-            highlightbackground=LINE, highlightcolor=GREEN, selectbackground=GREEN, selectforeground=DARK)
-        self.game_entry.grid(row=0, column=0, sticky="ew", ipady=8, padx=(0, 10))
-        self.game_entry.bind("<Return>", lambda _: self.verify_installation())
-        self.browse_button = self.button(row, "Browse…", self.choose_game)
-        self.browse_button.grid(row=0, column=1)
-
-        middle = tk.Frame(body, bg=BG)
-        middle.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
-        middle.columnconfigure(0, weight=3, uniform="panels")
-        middle.columnconfigure(1, weight=2, uniform="panels")
-        middle.rowconfigure(0, weight=1)
-        download_area = tk.Frame(middle, bg=BG)
-        download_area.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
-        download_area.columnconfigure(0, weight=1)
-        download_area.rowconfigure(0, weight=1)
-        play_area = tk.Frame(middle, bg=BG)
-        play_area.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
-        play_area.columnconfigure(0, weight=1)
-        play_area.rowconfigure(0, weight=1)
-        pack_card = self.card(download_area, 0, "2", "Texture pack")
-        self.pack_description = self.label(pack_card, "", color=MUTED, size=9, wraplength=500, justify="left")
-        self.pack_description.grid(row=1, column=0, sticky="ew", pady=(6, 10))
-        self.download_button = self.button(pack_card, "Download pack", self.download_pack)
-        self.download_button.grid(row=2, column=0, sticky="ew")
-        self.download_label = self.label(pack_card, "Not downloaded", color=MUTED, size=9, wraplength=500, justify="left")
-        self.download_label.grid(row=3, column=0, sticky="ew", pady=(8, 0))
-        self.pack_update_label = self.label(pack_card, "Texture updates have not been checked.", size=9, color=GREEN, wraplength=500, justify="left")
-        self.pack_update_label.grid(row=4, column=0, sticky="ew", pady=(8, 0))
-        self.pack_versions_label = self.label(pack_card, "", size=9, color=MUTED, wraplength=500, justify="left")
-        self.pack_versions_label.grid(row=5, column=0, sticky="ew", pady=(4, 0))
-
-        component_area = tk.Frame(pack_card, bg=WHITE)
-        component_area.grid(row=6, column=0, sticky='ew', pady=(12, 0))
-        self.component_controls = {}
-        for key, caption, variable, hint in [
-            ('textures', 'Textures (required)', self.component_textures, 'Our generated textures. The in-game toggle switches them off too.'),
-            ('effects', 'Graphical Effects / DLSS', self.component_graphics, 'Lighting, shadows, ambient occlusion, filtering, DLSS frame generation and neural rendering on supported hardware. Choose a quality preset below, or press Home in game. Frame generation and neural rendering remain separate choices. The texture shortcut switches all selected features off/on.')]:
-            row = tk.Frame(component_area, bg=WHITE)
-            row.pack(fill='x')
-            row.columnconfigure(0, weight=1)
-            check = tk.Checkbutton(row, text=caption, variable=variable, command=self.components_changed,
-                bg=WHITE, fg=INK, activebackground=WHITE, activeforeground=INK, selectcolor=BG,
-                disabledforeground=MUTED, font=('Segoe UI', 9), anchor='w', highlightthickness=0, pady=0)
-            check.grid(row=0, column=0, sticky='ew')
-            self.component_controls[key] = check
-            info = self.label(row, 'ⓘ', size=10, color=GREEN, cursor='question_arrow', takefocus=True)
-            info.grid(row=0, column=1, padx=(4, 0))
-            HoverInfo(info, hint)
-        quality_row = tk.Frame(component_area, bg=WHITE)
-        quality_row.pack(fill='x', pady=(7, 0))
-        self.label(quality_row, 'Quality preset', size=9).pack(side='left', padx=(0, 10))
-        self.quality_dropdown = ttk.Combobox(quality_row, textvariable=self.quality_choice,
-            values=(*quality.NAMES, quality.CUSTOM), state='readonly', width=12)
-        self.quality_dropdown.pack(side='left', fill='x', expand=True)
-        self.quality_dropdown.bind('<<ComboboxSelected>>', self.quality_changed)
-        self.quality_note = self.label(component_area, '', size=8, color=MUTED,
-            wraplength=470, justify='left')
-        self.quality_note.pack(fill='x', pady=(4, 0))
-        self.graphics_settings_note = self.label(component_area, 'Press Home to show or hide settings. Choose TextureQuest.',
-            size=9, color=MUTED, wraplength=500, justify='left')
-        self.graphics_settings_note.pack(fill='x', pady=(4, 0))
-
-        install_card = self.card(play_area, 0, "3", "Install & play")
-        choices = tk.Frame(install_card, bg=WHITE)
-        choices.grid(row=1, column=0, sticky="ew", pady=(5, 0))
-        self.mode_controls = []
-        self.mode_info_icons, self.mode_hints, self.mode_descriptions = [], [], []
-        for caption, value, summary, detail in INSTALL_MODE_INFO:
-            option = tk.Frame(choices, bg=WHITE)
-            option.pack(fill="x")
-            option.columnconfigure(0, weight=1)
-            choice = tk.Radiobutton(option, text=caption, value=value, variable=self.install_mode,
-                bg=WHITE, fg=INK, activebackground=WHITE, activeforeground=INK,
-                selectcolor=BG, font=("Segoe UI", 9), anchor="w", highlightthickness=0, pady=1)
-            choice.grid(row=0, column=0, sticky="ew")
-            self.mode_controls.append(choice)
-            info = self.label(option, "ⓘ", size=11, color=GREEN, cursor="question_arrow", takefocus=True,
-                              highlightthickness=1, highlightbackground=WHITE, highlightcolor=GREEN)
-            info.grid(row=0, column=1, padx=(4, 0))
-            self.mode_info_icons.append(info)
-            self.mode_hints.append(HoverInfo(info, detail))
-            description = self.label(option, summary, size=8, color=MUTED, wraplength=310, justify="left")
-            description.grid(row=1, column=0, columnspan=2, sticky="ew", padx=(20, 0))
-            self.mode_descriptions.append(description)
-        self.shortcut_button=self.button(choices,"Shortcut: "+shortcut_label(self.shortcut),self.change_graphics_shortcut)
-        self.shortcut_button.pack(side="right")
-        self.install_label = self.label(install_card, "Choose a game folder and prepare the download first.",
-                                       size=9, color=MUTED, wraplength=320, justify="left")
-        self.install_label.grid(row=3, column=0, sticky="ew", pady=(5, 8))
-        self.install_button = self.button(install_card, "Install TextureQuest", self.install_selected, primary=True)
-        self.install_button.grid(row=4, column=0, sticky="ew")
-        tk.Frame(install_card, bg=LINE, height=1).grid(row=5, column=0, sticky="ew", pady=9)
-        self.launch_button = self.button(install_card, "Launch Game", self.launch_game)
-        self.launch_button.grid(row=6, column=0, sticky="ew")
-        self.label(install_card, "Starts EverQuest2.exe directly.", size=9, color=MUTED,
-                   wraplength=320, justify="left").grid(row=7, column=0, sticky="ew", pady=(5, 0))
-
-        self.progress_panel = tk.Frame(self.root, bg=BG, padx=22, pady=9)
-        self.progress_panel.grid(row=2, column=0, sticky="ew")
-        self.progress_panel.columnconfigure(0, weight=1)
-        self.progress = ttk.Progressbar(self.progress_panel, mode="determinate", maximum=100,
-                                       style="Quest.Horizontal.TProgressbar")
-        self.stage_strip = tk.Frame(self.progress_panel, bg=BG)
-        self.stage_strip.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
-        self.stage_labels = []
-        for index, text in enumerate(activity.STAGES):
-            self.stage_strip.columnconfigure(index, weight=1, uniform="step")
-            step = tk.Label(self.stage_strip, text=f"{index+1}   {text}", bg=WHITE, fg=MUTED,
-                            font=("Segoe UI", 9, "bold"), pady=3)
-            step.grid(row=0, column=index, sticky="ew", padx=(0, 3 if index < 3 else 0))
-            self.stage_labels.append(step)
-        self.stage_strip.grid_remove()
-        self.progress.grid(row=1, column=0, sticky="ew")
-        self.pause_button = self.button(self.progress_panel, "Pause", self.request_pause, track=False)
-        self.pause_button.configure(font=("Segoe UI", 9), padx=9, pady=3)
-        self.pause_button.grid(row=1, column=1, padx=(10, 0))
-        self.pause_button.grid_remove()
-        self.overall_label = self.label(self.progress_panel, "", size=9, color=GREEN, wraplength=1000, justify="left")
-        self.overall_label.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 0))
-        status = tk.Frame(self.progress_panel, bg=BG)
-        status.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        # One primary action. Destructive operations are confined to Settings.
+        band = tk.Frame(self.root, bg=WHITE, padx=24, pady=14)
+        band.grid(row=2, column=0, sticky="ew")
+        band.columnconfigure(1, weight=1)
+        theme.seal(band, round(46 * scale)).grid(row=0, column=0, rowspan=2, padx=(0, 15))
+        self.install_label = tk.Label(band, bg=WHITE, fg=INK, font=("Georgia", 17),
+                                      anchor="w", width=1)
+        self.install_label.grid(row=0, column=1, sticky="ew")
+        status = tk.Frame(band, bg=WHITE)
+        status.grid(row=1, column=1, sticky="ew", pady=(3, 0))
         status.columnconfigure(0, weight=1)
-        self.message = tk.Text(status, width=1, height=2, wrap="word", state="disabled", bg=BG, fg=MUTED,
-                               font=("Segoe UI", 9), relief="flat", borderwidth=0, highlightthickness=0,
-                               selectbackground=BUTTON, selectforeground=INK, padx=0, pady=0)
+        self.message = tk.Text(status, width=1, height=2, wrap="word", state="disabled", bg=WHITE, fg=MUTED,
+                               font=("Segoe UI", 10), relief="flat", borderwidth=0, highlightthickness=0,
+                               selectbackground=BUTTON, selectforeground=INK, padx=2, pady=0)
         self.message.grid(row=0, column=0, sticky="ew")
         self.status_scrollbar = ttk.Scrollbar(status, orient="vertical", command=self.message.yview,
                                              style="Quest.Vertical.TScrollbar")
         self.status_scrollbar.grid(row=0, column=1, sticky="ns")
         self.message.configure(yscrollcommand=self.status_view)
         self.message.bind("<MouseWheel>", self.scroll_status)
-        self.set_message("Choose your game folder to get started.")
+        tools = tk.Frame(band, bg=WHITE)
+        tools.grid(row=0, column=2, rowspan=2, padx=(16, 0))
+        self.shortcut_button = self.button(tools, "", self.change_graphics_shortcut)
+        self.shortcut_button.pack(side="left", padx=(0, 10))
+        self.menu_button = tk.Menubutton(tools, text="Settings  ▾", bg=BUTTON, fg=INK,
+            activebackground=HOVER, activeforeground=INK, relief="flat", cursor="hand2",
+            font=("Segoe UI Semibold", 10), padx=12, pady=7, highlightthickness=0, takefocus=True)
+        self.menu_button.pack(side="left")
+        self.build_settings_menu()
+        self.primary_action = None
+        self.paused_setup = False
+        self.status_override = False
+
+        body = tk.Frame(self.root, bg=BG, padx=26, pady=15)
+        body.grid(row=3, column=0, sticky="ew")
+        for col in (0, 2):
+            body.columnconfigure(col, weight=1, uniform="settings")
+        tk.Frame(body, bg=LINE, width=1).grid(row=0, column=1, sticky="ns", padx=24, pady=4)
+        def section(col, text):
+            area = tk.Frame(body, bg=BG)
+            area.grid(row=0, column=col, sticky="new")
+            area.columnconfigure(0, weight=1)
+            tk.Label(area, text=text, font=("Georgia", 14), fg=GOLD, bg=BG, anchor="w").grid(
+                row=0, column=0, sticky="w", pady=(0, 9))
+            return area
+        files = section(0, "Game folder")
+        row = tk.Frame(files, bg=BG)
+        row.grid(row=1, column=0, sticky="ew")
+        row.columnconfigure(0, weight=1)
+        self.game_entry = tk.Entry(row, textvariable=self.game, bg="#0a1219", fg=INK, relief="flat",
+            insertbackground=GREEN, font=("Segoe UI", 10), highlightthickness=1,
+            highlightbackground=LINE, highlightcolor=GOLD, selectbackground=GREEN, selectforeground=DARK,
+            disabledbackground=WHITE, disabledforeground=MUTED)
+        self.game_entry.grid(row=0, column=0, sticky="ew", ipady=7)
+        self.game_entry.bind("<Return>", lambda _: self.verify_installation(full=False))
+        self.browse_button = self.button(row, "Browse…", self.choose_game)
+        self.browse_button.grid(row=0, column=1, padx=(8, 0))
+        HoverInfo(self.game_entry, INSTALL_MODE_INFO[0][3])
+        self.pack_versions_label = self.label(files, "", size=10, color=INK, bold=True)
+        self.pack_versions_label.grid(row=2, column=0, sticky="ew", pady=(13, 1))
+        self.pack_description = self.label(files, "", size=9, color=MUTED, wraplength=410, justify="left")
+        self.pack_description.grid(row=3, column=0, sticky="ew")
+        self.download_label = self.label(files, "", size=9, color=MUTED, wraplength=410, justify="left")
+        self.download_label.grid(row=4, column=0, sticky="ew")
+
+        effects = section(2, "Graphics")
+        self.component_controls = {}
+        for key, caption, variable, hint in [
+            ('textures', 'Textures (required)', self.component_textures, 'Texture and material maps are included in every preset.'),
+            ('effects', 'Graphical Effects / DLSS', self.component_graphics, 'Optional lighting, shadows and anti-aliasing. DLSS features require supported hardware and are configured separately in game.')]:
+            row = tk.Frame(effects, bg=BG)
+            row.grid(row=1 if key == 'textures' else 2, column=0, sticky="ew")
+            check = tk.Checkbutton(row, text=caption, variable=variable, command=self.components_changed,
+                bg=BG, fg=INK, activebackground=BG, activeforeground=GOLD, selectcolor=WHITE,
+                disabledforeground=MUTED, font=('Segoe UI', 10), anchor='w', highlightthickness=0, pady=0)
+            check.pack(side="left")
+            self.component_controls[key] = check
+            info = self.label(row, 'ⓘ', size=10, color=GOLD, cursor='question_arrow', takefocus=True)
+            info.pack(side="left", padx=4)
+            HoverInfo(info, hint)
+        quality_row = tk.Frame(effects, bg=BG)
+        quality_row.grid(row=3, column=0, sticky="ew", pady=(7, 4))
+        self.label(quality_row, 'Quality preset', size=10).pack(side='left', padx=(0, 12))
+        self.quality_dropdown = ttk.Combobox(quality_row, textvariable=self.quality_choice,
+            values=(*quality.NAMES, quality.CUSTOM), state='readonly', width=12, style="Quest.TCombobox")
+        self.quality_dropdown.pack(side='left', fill='x', expand=True)
+        self.quality_dropdown.bind('<<ComboboxSelected>>', self.quality_changed)
+        self.quality_note = self.label(effects, '', size=9, color=MUTED, wraplength=410, justify='left')
+        self.quality_note.grid(row=4, column=0, sticky='ew')
+        self.quality_hint = HoverInfo(self.quality_dropdown, "")
+        self.graphics_settings_note = self.label(effects, 'Press Home to show or hide settings. Choose TextureQuest.',
+            size=9, color=MUTED, wraplength=410, justify='left')
+        self.graphics_settings_note.grid(row=5, column=0, sticky='ew')
+
+        tk.Frame(self.root, bg=LINE, height=1).grid(row=4, column=0, sticky="ew")
+        self.build_footer(scale)
         self.refresh_controls()
 
+    def build_settings_menu(self):
+        self.menu = tk.Menu(self.menu_button, tearoff=False, bg=WHITE, fg=INK,
+                            activebackground=GREEN, activeforeground=DARK, font=("Segoe UI", 10))
+        self.menu_button.configure(menu=self.menu)
+        self.menu_actions = {}
+        def item(name, caption, command):
+            self.menu.add_command(label=caption, command=command)
+            self.menu_actions[name] = self.menu.index("end")
+        item("check", "Check for updates", self.check_updates)
+        item("verify", "Verify local files", self.verify_installation)
+        item("repair", "Repair textures", self.repair_textures)
+        item("play", "Launch EQ2 directly", self.launch_game)
+        self.menu.add_separator()
+        item("keys", "Reset ReShade shortcuts", self.repair_reshade_shortcuts)
+        item("help", "Instructions", lambda: webbrowser.open("https://github.com/Maergoth/TextureQuest#download-and-install"))
+        self.menu.add_separator()
+        item("legacy", "Uninstall old Memory hook…", self.uninstall_legacy_loader)
+        item("remove", "Uninstall TextureQuest…", self.confirm_remove)
+
+    def build_footer(self, scale):
+        footer = tk.Frame(self.root, bg=WHITE, padx=24, pady=12)
+        footer.grid(row=5, column=0, sticky="ew")
+        footer.columnconfigure(0, weight=1)
+        self.launcher_info = tk.Frame(footer, bg=WHITE)
+        self.launcher_info.grid(row=0, column=0, sticky="w")
+        self.version_label = self.label(self.launcher_info, "App " + self.app_version, size=9, color=MUTED)
+        self.version_label.pack(side="left", padx=(0, 14))
+        self.changelog_button = self.button(self.launcher_info, "What's new", self.open_changelog, track=False)
+        self.changelog_button.pack(side="left")
+
+        self.progress_panel = tk.Frame(footer, bg=WHITE)
+        self.progress_panel.grid(row=0, column=0, sticky="ew")
+        self.progress_panel.columnconfigure(0, weight=1)
+        self.progress = ttk.Progressbar(self.progress_panel, mode="determinate", maximum=100,
+                                       style="Quest.Horizontal.TProgressbar")
+        self.stage_strip = tk.Frame(self.progress_panel, bg=WHITE)
+        self.stage_strip.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        self.stage_labels = []
+        for index, text in enumerate(activity.STAGES):
+            self.stage_strip.columnconfigure(index, weight=1, uniform="step")
+            step = tk.Label(self.stage_strip, text=f"{index+1}   {text}", bg=WHITE, fg=MUTED, width=1,
+                            font=("Segoe UI", 9, "bold"), pady=3)
+            step.grid(row=0, column=index, sticky="ew", padx=(0, 3 if index < 3 else 0))
+            self.stage_labels.append(step)
+        self.stage_strip.grid_remove()
+        self.progress.grid(row=1, column=0, sticky="ew")
+        self.overall_label = self.label(self.progress_panel, "", size=9, color=GREEN, width=1,
+                                        wraplength=600, justify="left")
+        self.overall_label.grid(row=2, column=0, sticky="ew", pady=(4, 0))
+
+        # Anchor every action at the same corner, even when the progress text wraps.
+        actions = tk.Frame(footer, bg=WHITE)
+        actions.grid(row=0, column=1, sticky="se", padx=(22, 0))
+        rim, self.install_button = theme.primary(actions, self.run_primary, scale)
+        rim.grid(row=0, column=0)
+        self.controls.append(self.install_button)
+        self.pause_button = self.button(actions, "Pause setup", self.request_pause, track=False)
+        self.pause_button.configure(font=("Georgia", 13, "bold"), fg=GOLD)
+        self.pause_button.grid(row=0, column=0, sticky="nsew")
+        self.pause_button.grid_remove()
+
     def set_message(self, text, error=False):
-        text = str(text)
+        self.status_override = True
+        text = str(text).replace("Verify / Update textures", "Settings → Repair textures").replace("Finish upgrade", "Update TextureQuest")
+        if self.message.get("1.0", "end-1c") == text and self.message.cget("fg") == (ERROR if error else MUTED):
+            return
         self.message.configure(state="normal", fg=ERROR if error else MUTED)
         try:
             self.message.delete("1.0", "end")
@@ -642,6 +633,7 @@ class TextureQuestApp:
         return dialog
 
     def game_changed(self):
+        self.status_override = self.paused_setup = False
         self.preflight, self.installed = None, {}
         self.load_components()
         if hasattr(self, "install_button"):
@@ -687,7 +679,7 @@ class TextureQuestApp:
             selected = self.quality_choice.get()
             self.quality_snapshot = quality.save_pending(self.state_dir, self.game.get().strip(),
                 None if selected == quality.CUSTOM else selected, expected=self.quality_snapshot)
-            self.set_message('Quality choice saved. Close EQ2, then Apply changes.' if selected != quality.CUSTOM
+            self.set_message('Quality choice saved. Close EQ2 before applying it.' if selected != quality.CUSTOM
                              else 'Keeping your current in-game settings.')
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
             self.set_message(str(error), error=True)
@@ -729,7 +721,7 @@ class TextureQuestApp:
             if status.get('unknown'):
                 raise ValueError(status.get('message') or 'Graphics status is unknown. Saved choices were kept.')
             self.save_components(self.selected_components(apply_graphics=True, capabilities=status))
-            self.set_message('Choice saved. Apply changes with EQ2 closed. The same shortcut toggles all selected features.')
+            self.set_message('Choice saved. Close EQ2 before applying it.')
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
             self.load_components()
             self.set_message(str(error), error=True)
@@ -763,12 +755,12 @@ class TextureQuestApp:
         for button in self.controls:
             self.button_state(button, not self.busy)
         self.game_entry.configure(state="disabled" if self.busy else "normal")
-        for choice in self.mode_controls:
-            choice.configure(state="disabled" if self.busy else "normal")
         game = self.game.get().strip()
         if not self.busy:
             self.load_quality()
         graphics = self.graphics_status(game)
+        if hasattr(self, 'banner'):
+            self.banner.game_active = bool(graphics.get('active_sessions') or graphics.get('running'))
         component_pending = not graphics.get('unknown') and graphics.get('installed') and components.normalize(graphics.get('components')) != self.selected_components(apply_graphics=True, capabilities=graphics)
         quality_pending = bool(self.quality_snapshot['choice'] and self.component_graphics.get()
                                and graphics.get('renderer_available'))
@@ -778,32 +770,59 @@ class TextureQuestApp:
         self.component_controls['effects'].configure(state='normal' if not self.busy and game and graphics_choice and not graphics.get('unknown') and not self.component_error else 'disabled')
         self.quality_dropdown.configure(state='readonly' if not self.busy and game and
             self.component_graphics.get() and graphics.get('renderer_available') and not self.quality_error else 'disabled')
-        self.quality_note.configure(text=self.quality_error or quality.description(self.quality_choice.get()))
+        self.quality_note.configure(text=self.quality_error or (
+            quality.description(self.quality_choice.get()).split(". ")[0] + "." if self.component_graphics.get() else
+            "Original EQ2 lighting with enhanced textures and maps."))
+        if hasattr(self, "quality_hint"):
+            self.quality_hint.text = quality.description(self.quality_choice.get())
+        if self.component_graphics.get() and not self.busy:
+            self.graphics_settings_note.grid()
+        else:
+            self.graphics_settings_note.grid_remove()
         loader = self.loader_status(game)
         legacy = self.loader_in_use(loader)
         if not self.busy and graphics.get('installed'):
             self.shortcut = shortcut_spec(graphics.get('shortcut'))
         self.shortcut_button.configure(text="Shortcut: " + shortcut_label(self.shortcut), state='disabled' if self.busy else 'normal')
         upgrading = self.upgrade_pending()
-        ready = not self.busy and game and graphics.get('available') and not graphics.get('unknown') and (upgrading or not legacy) and not self.component_error and not self.quality_error
-        self.button_state(self.install_button, bool(ready))
-        self.install_button.configure(text="Finish upgrade" if upgrading else "Apply changes" if component_pending or quality_pending and graphics.get('installed') else "Uninstall graphics hook" if graphics.get('installed') else "Install graphics hook")
-        self.menu.entryconfigure(self.legacy_uninstall_index, state="normal" if not self.busy and loader.get('installed') else "disabled")
         try:
             game_executable(game)
-            can_launch = not self.busy
+            valid = True
         except (OSError, ValueError):
-            can_launch = False
-        self.button_state(self.launch_button, can_launch)
-        self.version_label.configure(text="App " + self.app_version)
-        app_text, _ = update_messages(self.update_check, self.app_version)
-        self.app_update_label.configure(text=app_text)
-        app = self.update_check.get('installer', {})
-        self.button_state(self.installer_update_button, not self.busy and app.get('status') == 'verified' and app.get('update_available') is True)
-        if app.get('status') == 'verified' and app.get('update_available'):
-            self.installer_update_button.grid()
+            valid = False
+        app = self.update_check.get("installer", {})
+        offered = app.get("status") == "verified" and app.get("update_available") is True
+        problem = self.component_error or self.quality_error or (loader.get("message") if loader.get("unknown") else "")
+        self.primary_action = next_action(
+            busy=self.busy, updates=self.update_check, saved=self.prepared, game=game, valid=valid,
+            graphics=graphics, upgrading=upgrading, pending=component_pending or quality_pending,
+            legacy=legacy, problem=problem, paused=self.paused_setup)
+        action = self.primary_action
+        self.install_button.configure(text=action.label, font=("Georgia", 18 if action.key == "play" else 13, "bold"))
+        self.button_state(self.install_button, bool(action.key))
+        self.install_label.configure(text=action.title)
+        if not self.busy and not self.status_override:
+            self.set_message(action.detail)
+            self.status_override = False
+        if self.busy:
+            self.launcher_info.grid_remove()
+            self.progress_panel.grid()
         else:
-            self.installer_update_button.grid_remove()
+            self.progress_panel.grid_remove()
+            self.launcher_info.grid()
+        settings = {
+            "check": True, "play": valid, "verify": valid and bool(self.prepared),
+            "keys": bool(graphics.get("installed")), "legacy": loader.get("installed"),
+            "remove": graphics.get("installed") and not graphics.get("unknown") and not graphics.get("installed_newer_app"),
+            "repair": valid and not offered and not problem and not graphics.get("unknown")
+                      and not graphics.get("installed_newer_app") and bool(graphics.get("available"))
+                      and bool(graphics.get("installed") or self.prepared),
+        }
+        for key, allowed in settings.items():
+            self.menu.entryconfigure(self.menu_actions[key], state="normal" if allowed and not self.busy else "disabled")
+        self.version_label.configure(text="Launcher " + self.app_version)
+        self.app_notice, self.pack_notice = update_messages(self.update_check, self.app_version)
+
         source = self.update_check.get('dds_source') or self.dds_source or {}
         count = source.get('named_texture_count', self.prepared.get('named_textures') if self.prepared else self.release.get('texture_count', 0))
         size = source.get('compressed_download_bytes', 32_652_489_881)
@@ -817,11 +836,10 @@ class TextureQuestApp:
             description = f"{count:,} textures · {human_bytes(size)} download"
         self.pack_description.configure(text=description)
         fresh_source = self.update_check.get('dds_source')
-        _, pack_notice = update_messages(self.update_check, self.app_version)
-        self.pack_update_label.configure(text=self.update_check.get('dds_error') or
-            ("Latest textures: " + fresh_source['texture_version'] if fresh_source else pack_notice))
-        self.pack_versions_label.configure(text=("Saved texture cache: " + self.prepared['texture_version']) if self.prepared else "Uses your game files to build a local texture cache")
-        self.download_button.configure(text="Verify / Update textures" if self.prepared else "Download / Resume")
+        if fresh_source:
+            self.pack_notice = "Latest textures: " + fresh_source['texture_version']
+        if self.update_check.get("dds_error"):
+            self.pack_notice = self.update_check['dds_error']
         pending = (self.prepared or {}).get('coverage', {}).get('pending_groups', 0)
         total_cache = source.get('reconstructed_local_bytes', 51_248_413_096)
         # The public descriptor describes decoded DDS bytes. This size is the
@@ -836,21 +854,70 @@ class TextureQuestApp:
             cache_label = f"{storage} · {pending:,} changed source groups stay original"
         elif self.prepared and self.prepared['texture_version'] == source.get('texture_version'):
             if source.get('material_chunks') and 'packed_maps' not in self.prepared:
-                cache_label = "After upgrading, verify textures to compress saved maps"
+                cache_label = "After upgrading, choose Settings → Repair textures to compress saved maps."
             elif self.prepared.get('stored_bytes'):
                 cache_label = f"Saved texture cache · {human_bytes(self.prepared['stored_bytes'])} on disk"
             else:
                 cache_label = "Saved texture cache"
-        self.download_label.configure(text=cache_label)
-        self.install_label.configure(text=(self.component_error if self.component_error else
-            "Close EQ2, then Apply changes. Your textures stay cached." if component_pending or quality_pending and graphics.get('installed') else
-            "Close EQ2, then Finish upgrade. Old hooks and verified PAK caches are removed automatically." if upgrading else
-            "Use Settings → Uninstall old Memory hook first." if legacy else
-            graphics.get('message', '') if graphics.get('installed') or not graphics.get('available') else
-            "Choose your game folder first." if not game else
-            "Install downloads and prepares everything automatically." if not self.prepared else
-            "Ready. Close EQ2, then install. " + shortcut_label(self.shortcut) + " switches Original/Upscaled."))
-        self.menu.entryconfigure(0, state="normal" if game and not self.busy else "disabled")
+        # Keep the full-download estimate distinct from actual disk space.
+        if self.prepared:
+            self.pack_versions_label.configure(text="Texture pack   " + self.prepared['texture_version'])
+            stored = self.prepared.get('stored_bytes')
+            self.pack_description.configure(text=f"{count:,} textures" + (f"  ·  {human_bytes(stored)} on disk" if stored else "  ·  Saved locally"))
+            self.download_label.configure(text=cache_label if pending or cache_label.startswith("After upgrading") else "")
+        else:
+            self.pack_versions_label.configure(text="Texture pack   " + str(source.get("texture_version") or texture_version(self.release)))
+            self.download_label.configure(text=cache_label if source else "Download size available after checking for updates.")
+            if not source:
+                self.pack_description.configure(text="Textures and material maps")
+
+    def run_primary(self):
+        """A delayed click must never change intent while status is refreshing."""
+        if self.busy or not self.primary_action:
+            return False
+        key = self.primary_action.key
+        self.status_override = False
+        self.refresh_controls()
+        if not key or self.primary_action.key != key:
+            return False
+        if key == "textures":
+            request = dict(self.quality_snapshot) if self.component_graphics.get() and self.quality_snapshot['choice'] else None
+            return self._download_latest(auto_install=True, quality_request=request)
+        return {"folder": self.choose_game, "app": self.open_app_update, "play": self.launch_game,
+                "check": self.check_updates, "install": self.manage_graphics, "upgrade": self.manage_graphics,
+                "apply": self.manage_graphics}[key]()
+
+    def repair_textures(self):
+        if self.busy:
+            return
+        if messagebox.askyesno("Repair textures",
+                "Check all saved textures and download missing or damaged files? Close EQ2 first. "
+                "This can take a while and will also apply saved component choices.", parent=self.root):
+            self._download_latest()
+
+    def confirm_remove(self):
+        if self.busy:
+            return False
+        game = self.game.get().strip()
+        status = self.graphics_status(game)
+        if not status.get("installed") or status.get("unknown") or status.get("installed_newer_app"):
+            self.refresh_controls()
+            return False
+        if not messagebox.askyesno("Uninstall TextureQuest",
+                f"Remove the TextureQuest add-on from {game}? Your downloaded textures will stay on disk.",
+                default="no", parent=self.root):
+            return False
+        def remove():
+            fresh = self.graphics_status(game)
+            if (fresh.get("unknown") or not fresh.get("installed") or fresh.get("installed_newer_app")
+                    or fresh.get("installation_revision") != status.get("installation_revision")):
+                raise RuntimeError("The installation changed. Check the game folder before removing TextureQuest.")
+            if self.loader_in_use(self.loader_status(game)):
+                raise RuntimeError("Close the old loader and its active sessions first.")
+            return self.graphics_manager.uninstall(game, progress=self.report)
+        self.begin("graphics-uninstall", "Removing TextureQuest…", remove)
+        return True
+
 
     def open_changelog(self):
         dialog = getattr(self, "changelog_dialog", None)
@@ -969,7 +1036,7 @@ class TextureQuestApp:
         if kind in ("download", "update"):
             self.pause.clear()
             self.progress.configure(mode="determinate", value=0, maximum=100)
-            self.pause_button.configure(text="Pause", state="normal")
+            self.pause_button.configure(text="Pause setup", state="normal")
             self.pause_button.grid()
         elif kind not in ("install", "app-update"):
             self.progress.configure(mode="indeterminate")
@@ -1008,7 +1075,6 @@ class TextureQuestApp:
         folder = filedialog.askdirectory(title="Choose the folder containing EverQuest2.exe and paks", initialdir=self.game.get() or None)
         if folder:
             self.game.set(folder)
-            self.verify_installation(full=False)
 
     def verify_installation(self, full=True):
         game, prepared = self.game.get().strip(), self.prepared
@@ -1020,7 +1086,7 @@ class TextureQuestApp:
         self.begin("verify", "Checking your game folder and installed textures…", lambda: self.inspect(game, prepared, verify=full))
 
     def prepare_zip(self, path):
-        self.set_message("This version uses individual DDS downloads. Click Download / Resume.")
+        self.set_message("Choose Install TextureQuest to prepare your files.")
 
     def download_pack(self):
         self._download_latest()
@@ -1076,11 +1142,13 @@ class TextureQuestApp:
             return True
         changing = status['installed'] and components.normalize(status.get('components')) != selection
         quality_only = bool(status['installed'] and not changing and quality_request)
-        removing = status["installed"] and not changing and not quality_only
+        if status["installed"] and not changing and not quality_only:
+            self.refresh_controls()
+            return False
         if (changing or quality_only) and status.get('installed_newer_app'):
             self.set_message('This hook belongs to a newer TextureQuest app. Update the app before applying component changes.', error=True)
             return False
-        if not removing and not quality_only and (not self.prepared or not self.release_checked):
+        if not quality_only and (not self.prepared or not self.release_checked):
             self._download_latest(auto_install=True, selection=selection, quality_request=quality_request)
             return True
         def work():
@@ -1090,8 +1158,6 @@ class TextureQuestApp:
             if (fresh["unknown"] or fresh["installed"] != status['installed'] or
                     fresh.get('installation_revision') != status.get('installation_revision')):
                 raise RuntimeError("Graphics installation state changed. Check status before another action.")
-            if removing:
-                return self.graphics_manager.uninstall(game, progress=self.report)
             if fresh["running"] or fresh["active_sessions"]:
                 raise RuntimeError("Close the previous graphics-hook sessions first.")
             if quality_only:
@@ -1113,8 +1179,8 @@ class TextureQuestApp:
             if self.prepared.get('distribution') == 'generated-channels-only':
                 self.upgrade.complete(game, self.prepared, self.report)
             return result
-        self.begin("graphics-uninstall" if removing else "graphics-quality" if quality_only else "graphics-install",
-                   "Uninstalling Graphics hook…" if removing else "Applying quality preset…" if quality_only else "Installing Graphics hook…", work)
+        self.begin("graphics-quality" if quality_only else "graphics-install",
+                   "Applying quality preset…" if quality_only else "Installing Graphics hook…", work)
         return True
 
     def repair_reshade_shortcuts(self):
@@ -1233,7 +1299,7 @@ class TextureQuestApp:
                     self.events.put(('version-progress', partial))
             return result
         self.update_check = {}
-        self.begin("check", "Checking app and DDS texture updates…", work)
+        self.begin("check", "Looking for new launcher and texture versions…", work)
 
     def upgrade_pending(self):
         try:
@@ -1246,7 +1312,7 @@ class TextureQuestApp:
             return
         offered = self.update_check.get('installer', {})
         if offered.get('status') == 'verified' and offered.get('update_available') is True:
-            self.set_message('Update TextureQuest first with Get app update. Your hook and saved textures are kept.')
+            self.set_message('Choose Update TextureQuest first. Your add-on and saved textures are kept.')
             return False
         game = self.game.get().strip()
         if not game:
@@ -1274,6 +1340,10 @@ class TextureQuestApp:
         def setup(session):
             from texturequest_setup import prepare_graphics
             choices = core._json(resource('shared-texture-choices.json').read_bytes())
+            if (upgrading and status.get('installed') and not status.get('installed_app_version')
+                    and self.graphics_manager.legacy_in_use() is True):
+                raise ValueError("An older graphics hook is using this cache. Close EQ2 and choose "
+                                 "Settings → Uninstall TextureQuest, then install again. The hook was kept.")
             source, prepared = prepare_graphics(game, fetch_dds_source, choices, self.dds_store,
                 self.graphics_manager, self.upgrade, minimum=minimum, binding=binding,
                 in_use=self.downloads_in_use, auto_install=auto_install, upgrading=upgrading, components=selection,
@@ -1287,7 +1357,8 @@ class TextureQuestApp:
             with core._lock(self.state_dir / 'upgrade.lock'):
                 with activity.Session(self.state_dir, lambda doc: self.events.put(('setup-progress', doc))) as session:
                     return setup(session)
-        self.begin("update", "Checking saved textures and preparing the replacement. Your hook stays installed…", work)
+        self.begin("update", "Checking saved textures and preparing the download…", work)
+        return True
 
     def request_pause(self):
         if self.busy in ("download", "update"):
@@ -1379,10 +1450,11 @@ class TextureQuestApp:
                     if conflict:
                         self.progress.configure(value=0)
                         self.overall_label.configure(text="Another texture operation is active", fg=GOLD)
-                        self.set_message("Wait for the other operation to finish, then choose Verify / Update textures. This attempt did not start.")
+                        self.set_message("Wait for the other operation to finish, then try again.")
                     else:
                         if kind in ('update','download','app-update','install'):
                             paused = isinstance(value, Paused)
+                            self.paused_setup = paused and kind in ("download", "update")
                             self.overall_label.configure(text="Paused" if paused else "Update stopped", fg=GOLD if paused else ERROR)
                         self.set_message(error_message(value) if isinstance(value, (ConnectionError, TimeoutError, URLError))
                                          else str(value), error=not isinstance(value, Paused))
@@ -1405,6 +1477,10 @@ class TextureQuestApp:
                     if kind == "update":
                         self.release, self.prepared, self.installed, self.preflight = value
                         self.release_checked = True
+                        if self.dds_source:
+                            self.update_check["dds_source"] = self.dds_source
+                            self.update_check.pop("dds_error", None)
+                        self.paused_setup = False
                     else:
                         self.prepared, self.installed, self.preflight = value
                     self.remember_pack_version()
@@ -1431,10 +1507,11 @@ class TextureQuestApp:
                     if value.get('dds_error') and not failures:
                         failures.append(value['dds_error'])
                     self.set_message(" ".join(dict.fromkeys(failures)) if failures else
-                                     "Version checks complete. Choose Verify / Update textures to check your saved files.", error=bool(failures))
+                                     "Version checks complete.", error=bool(failures))
+                    self.status_override = bool(failures)
                     offered = value.get('installer', {})
                     if offered.get('status') == 'verified' and offered.get('update_available') is True:
-                        self.set_message('App update available. Use Get app update first. Your hook and saved textures are kept.')
+                        self.set_message('Choose Update TextureQuest to restart the launcher. Saved textures are kept.')
                     elif (getattr(self, 'post_update_setup', False) and self.release_checked
                           and offered.get('status') == 'verified' and self.game.get().strip()):
                         # Only a validated app-update startup arms this one-shot
@@ -1447,7 +1524,11 @@ class TextureQuestApp:
                         self.prepare_zip(initial)
                 elif kind in ("verify", "recover"):
                     self.installed, self.preflight = value
-                    self.set_message(self.recover_message if kind == "recover" else "Game folder and saved DDS files verified.", error=kind == "recover")
+                    self.set_message(self.recover_message if kind == "recover" else
+                                     "Game folder and saved textures verified." if self.prepared else "Game folder found.",
+                                     error=kind == "recover")
+                    if kind == "verify" and not self.prepared:
+                        self.status_override = False
                 elif event_type == "done" and kind == "install":
                     self.installed = value
                     self.remember_pack_version()
@@ -1488,7 +1569,7 @@ class TextureQuestApp:
                     self.check_updates()
             elif self.busy == 'update':
                 self.show_setup(self.setup_state)
-        if (not self.busy and getattr(self, "loader_manager", None) is not None and
+        if (not self.busy and
                 time.monotonic() - getattr(self, "last_loader_refresh", 0) >= 2):
             self.last_loader_refresh = time.monotonic()
             self.refresh_controls()
@@ -1689,6 +1770,10 @@ def main(argv=None):
         root.withdraw()
         def smoke():
             root.update_idletasks()
+            # Exercise frozen animation imports even with a hidden window or reduced motion.
+            scene, first = theme.paint_frame(None, app.banner.original, 0., (960, 320))
+            _, second = theme.paint_frame(scene, app.banner.original, .25, (960, 320))
+            assert first.tobytes() != second.tobytes()
             total = sum(row['bytes'] for row in app.release['archives']) or 1000
             files = len(app.release['archives']) or 100
             app.busy = "update"
@@ -1724,16 +1809,16 @@ def main(argv=None):
                 'contract_sha256': hashlib.sha256(resource('quality-presets.json').read_bytes()).hexdigest()}
             receipt = {"version": app.app_version, "texture_version": texture_version(app.release),
                        "changelog": changelog_smoke,
+                       "banner_animation": True,
                        "quality_presets": quality_smoke,
-                       "app_update_status": app.app_update_label.cget("text"), "texture_update_status": app.pack_update_label.cget("text"),
+                       "app_update_status": app.app_notice, "texture_update_status": app.pack_notice,
                        "title": root.title(), "game": app.game.get(),
-                       "install_enabled": app.install_button.cget("state") != "disabled", "download_button": app.download_button.cget("text"),
+                       "install_enabled": app.install_button.cget("state") != "disabled", "primary_button": app.install_button.cget("text"),
                        "width": root.winfo_width(), "height": root.winfo_height(), "release_sha256": core._digest(app.release),
                        "scrollable_body": False,
                        "overall_download_progress": overall_download, "overall_install_progress": overall_install,
                        "overall_progress_label": app.overall_label.cget("text"), "current_file_keeps_overall": True,
-                       "launch_button": app.launch_button.cget("text"),
-                       "launch_enabled": app.launch_button.cget("state") != "disabled",
+                       "launch_enabled": app.primary_action.key == "play",
                        "sideload_enabled": False,
                        "game_files_touched": False, "interface": "texturequest-compact-launcher", "explorer": False}
             (app.state_dir / "ui-smoke.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")

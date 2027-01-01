@@ -585,6 +585,85 @@ float4 probe(GameInterpolants i) : SV_Target
         throw std::runtime_error("misaligned bilinear shadow gather");
 }
 
+// A broad penumbra extends past the old search spiral. Reproduce the diagonal
+// and displacement per row measured in the 05:00:49 paving capture. The scene
+// didn't record caster depths, so test several synthetic blocker separations.
+void WideEdge(Test &t)
+{
+    const auto code = Compile(std::string(lightbuffer::SUN_SHADOW_SHADER) + R"(
+float4 probe(GameInterpolants i) : SV_Target
+{
+    float2 n = ViewToWorld[0].xy;
+    float density = ViewToWorld[0].z;
+    float offset = (i.position.x - 48) * 0.025;
+    float along = (i.position.y - 48) * 0.004;
+    float2 origin = 0.5 + along * float2(-n.y, n.x) * density / MapSize.x;
+    float2 step = n * density / MapSize.x;
+    float2 boundary = origin + step * 0.348585;
+    return float4(FindSoftShadow(origin + step * offset, 0.5, 0.000143, NEAR),
+                  FindSoftShadow(boundary - step * (3 * 0.007881), 0.5, 0.000143, NEAR),
+                  FindSoftShadow(boundary + step * (3 * 0.007881), 0.5, 0.000143, NEAR), 1);
+}
+)", "probe", "ps_5_0");
+    const auto ps = t.PS(code->GetBufferPointer(), code->GetBufferSize());
+    const std::vector<Pixel> white(N * N, Pixel{1, 1, 1, 1});
+    constexpr Pixel soft{5.5f * lightbuffer::SUN_SPREAD_PER_SOFTNESS, 1, 1, 0};
+    constexpr float captureAngle = 2.3494f;
+    for (float density : {200.f, 37.5f})
+    {
+        const UINT size = density == 200 ? 1024 : 256;
+        Test::Rows rows{};
+        rows[0][0] = 2 * density / size;
+        rows[2][2] = .001f;
+        rows[26][0] = float(size);
+        for (float gap : {20.f, 30.f, 40.f})
+        {
+            float worst = 0;
+            for (float angle : {captureAngle, 0.f, .392699f, 1.178097f})
+            {
+                const float nx = std::cos(angle), ny = std::sin(angle);
+                rows[12] = {nx, ny, density, 0};
+                std::vector<Pixel> map(size_t(size) * size);
+                for (UINT y = 0; y < size; ++y)
+                    for (UINT x = 0; x < size; ++x)
+                    {
+                        const float side = (x + .5f - size / 2) * nx + (y + .5f - size / 2) * ny;
+                        map[y * size + x][0] = side > 0 ? .5f - gap * .001f : 1.f;
+                    }
+                const auto result = t.Render(ps.Get(), rows, soft, white, white, map, white);
+                const float radius = std::min(1.f, std::hypot(soft[0] * gap, 1.3f / density));
+                double change = 0;
+                for (const auto &pixel : result)
+                    change += pixel[2] - pixel[1];
+                for (UINT x = 0; x < N; ++x)
+                {
+                    // Analytic coverage of a circular filter crossing an infinite straight edge.
+                    const float u = std::clamp((x + .5f - N / 2) * .025f / radius, -1.f, 1.f);
+                    const float ideal = (std::acos(-u) + u * std::sqrt(1 - u * u)) / 3.14159265f;
+                    for (UINT y = 0; y < N; ++y)
+                    {
+                        const float value = result[y * N + x][0];
+                        if (!std::isfinite(value))
+                            throw std::runtime_error("nonfinite wide shadow");
+                        worst = std::max(worst, std::abs(value - ideal));
+                    }
+                }
+                if (angle == captureAngle)
+                {
+                    change /= result.size();
+                    std::printf("wide edge density=%.1f gap=%.0f six-row change=%.5f\n", density, gap,
+                                change);
+                    if (!std::isfinite(change) || change < -.001 || change > .115)
+                        throw std::runtime_error("abrupt wide shadow contour");
+                }
+            }
+            std::printf("wide edge max coverage error=%.5f\n", worst);
+            if (worst > .10f)
+                throw std::runtime_error("wide shadow clipped by blocker search");
+        }
+    }
+}
+
 // Render a moving diagonal edge in a small window at the captured map densities.
 // Moving one screen pixel and comparing the same surface isolates screen-locked sample noise.
 // Advancing the caster by one shadow texel measures the visible jump as the map updates.
@@ -713,6 +792,7 @@ int wmain(int argc, wchar_t **argv)
         sun_test::Test device(sun_test::vertexSource, hardware);
         sun_test::Check(device, argv[1]);
         sun_test::GatherCentres(device);
+        sun_test::WideEdge(device);
         sun_test::Motion(device, argv[1]);
         sun_test::Cascades(device);
         sun_test::TurnAndFade(device);

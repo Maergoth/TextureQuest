@@ -1,9 +1,9 @@
 {
-  "revision": "TextureQuest 1.13.35",
-  "integration_base_commit": "17853b8f66c10f2b1c5286b59d9dec5ab4d00950",
+  "revision": "TextureQuest 1.13.37",
+  "integration_base_commit": "9413279149a959f37be88e018609350aeed0d865",
   "native_release_asset": {
-    "bytes": 498176,
-    "sha256": "31c04cfda787603fcb3222951348127de1db50c56b413e7b6521258e008355da"
+    "bytes": 510976,
+    "sha256": "b2e5a8b7f09d41744033d06c42ac21723ca6af98019a6523fc91e729d7b46e2c"
   },
   "compile_targets": [
     "addon.cpp",
@@ -20,18 +20,18 @@
       "sha256": "57efef47eac17fbdd458ae49feeb998f767c2998a6ae5a7435e5e6dfc4fd4fdf"
     },
     "log": {
-      "bytes": 70675,
-      "sha256": "7c30c0a717741fa2a3d76888e92e1f474c3319f376f8c50d944f148c54657a13"
+      "bytes": 71108,
+      "sha256": "5ff8dfef1af94e19b6d3d946dce9580458b602f39983277bcb7b171c5894ab24"
     }
   },
   "previous_release": {
-    "revision": "TextureQuest 1.13.34",
+    "revision": "TextureQuest 1.13.35",
     "native_release_asset": {
-      "bytes": 497664,
-      "sha256": "d0cfc459be779f43aebe382798450f4ba49885b6d6a2603d9ad603d0fd9b304a"
+      "bytes": 498176,
+      "sha256": "31c04cfda787603fcb3222951348127de1db50c56b413e7b6521258e008355da"
     }
   },
-  "qualification": "SSE2 packed gloss validation and repacking. Two-worker texture streaming, 1 GiB bounded session cache and stock-first DX11 views. Verified reader and driver fallbacks, mip readback and cancellation.",
+  "qualification": "NVAPI low latency requests and Sleep on the focused source swapchain with active managed Frame Gen. Tested on a private D3D11 host with the bundled ReShade and simulated generation status. In-game latency not measured.",
   "build_validation": {
     "strict_w4_wx": true,
     "warnings": 0,
@@ -41,8 +41,8 @@
   "actual_compiled_files": [
     {
       "name": "addon.cpp",
-      "bytes": 44203,
-      "sha256": "422c2a78ffaa0386012255eb01d0b495245bed5b0134e45bc14c47d9bb872779"
+      "bytes": 47921,
+      "sha256": "9379e78b0fa9ca7ad9fb9e3fd52e3750dbeb1d9d9cc7c5e8d1c693ebde0033e2"
     },
     {
       "name": "aio_controller.hpp",
@@ -228,6 +228,26 @@
       "name": "material_upload.hpp",
       "bytes": 6470,
       "sha256": "bee37d42432b183e5b73a59a584823664029bcd94dff98004f19b21b5814d900"
+    },
+    {
+      "name": "nvapi_reflex_types.hpp",
+      "bytes": 2880,
+      "sha256": "b755323b1c975acc694afd126cee3c74305f41600237a47e4cfc397eea6cc06d"
+    },
+    {
+      "name": "reflex_driver.hpp",
+      "bytes": 4789,
+      "sha256": "435a7825a8b49a697cb130681213f47f2c2777e106fe92429a0c803b5b9aca06"
+    },
+    {
+      "name": "reflex_policy.hpp",
+      "bytes": 10134,
+      "sha256": "a47adb30ebdb88d6630d1a88184b82d8fdde080cb91c57c17ffa198666db3900"
+    },
+    {
+      "name": "reflex_primary.hpp",
+      "bytes": 4752,
+      "sha256": "e0420b041c81d8bf0a696c0e37d9b6af96e29181a0167835a7e87a75cc375701"
     },
     {
       "name": "renderer_binding_probe.hpp",

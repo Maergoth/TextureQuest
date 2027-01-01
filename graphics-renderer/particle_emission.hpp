@@ -49,7 +49,7 @@ static std::vector<field::Cell> Cells;
 struct Selected {field::Key cell;uint64_t light=0;};
 static std::array<Selected,field::Lit> SelectedCells;
 static unsigned SelectedCount=0;
-static std::atomic<float> Strength=1.0f,Radius=particle_radius_settings::Default;
+static std::atomic<float> Strength=particle_strength_settings::Default,Radius=particle_radius_settings::Default;
 static tq_world::ObservationClock HistoryClock;
 static double FieldTime=0;
 static ComPtr<ID3D11Resource> FieldScene;
