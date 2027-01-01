@@ -1,5 +1,4 @@
-// TextureQuest add-on for stock ReShade: swaps matched stock textures for
-// upscaled ones at creation and keeps an Original/Upscaled comparison shortcut.
+// Stream verified textures alongside the original DX11 views.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -8,10 +7,7 @@
 #include <reshade.hpp>
 #include "config.hpp"
 #include "shortcut.hpp"
-#include "stock_copies.hpp"
-#include "stock_paks.hpp"
-#include "dds_reader.hpp"
-#include "material_upload.hpp"
+#include "texture_stream.hpp"
 #include "effects_controller.hpp"
 #include "renderer_binding_probe.hpp"
 #include "dlss_controller.hpp"
@@ -35,40 +31,7 @@ using namespace reshade::api;
 
 namespace {
 
-constexpr uint64_t STOCK_BUDGET_BYTES = 512ull * 1024 * 1024;
-
-// One swapped texture. Generation tells a queued stock load whether the handle
-// still names the same texture when the load finishes.
-struct Replaced {
-    const tq::MapRow* Row = nullptr;
-    uint64_t Generation = 0;
-    resource Stock{0};
-    resource_view StockView{0};
-    uint64_t StockBytes = 0;
-    bool Queued = false;
-};
-
-struct StockJob {
-    device* Device = nullptr;
-    uint64_t Handle = 0, Generation = 0;
-    const tq::MapRow* Row = nullptr;
-    resource_desc Desc;
-    format ViewFormat = format::unknown;
-};
-
-// The game's stock data for the texture being created, kept between
-// create_resource and init_resource of the same CreateTexture2D call so a
-// texture created while Original is active gets its stock copy without a disk read.
-// Pixels is the upscaled chain handed to the device; init_resource accepts the
-// handoff only while its initial data still points there, so a creation that
-// failed after create_resource leaves nothing for an unrelated init_resource.
-struct Handoff {
-    const tq::MapRow* Row = nullptr;
-    const void* Pixels = nullptr;
-    bool KeepStock = false;
-    resource_desc Desc;
-    subresource_data Levels[16] = {};
-};
+struct Source { device* Owner; const tq::MapRow* Row; };
 
 struct State {
     using OverlayDemandFn = uint32_t(WINAPI *)(void*, void*, uint32_t);
@@ -77,20 +40,11 @@ struct State {
     tq::Config Config;
     tq::TextureMap Map;
     std::unique_ptr<tq::DDSReader> Reader;
-    std::unique_ptr<tq::StockPaks> Paks;
+    std::unique_ptr<tq::TextureStream> Stream;
     std::unique_ptr<tq::Shortcut> Shortcut;
-    std::atomic<bool> Original{false}, Stopping{false};
-    bool PushRegistered = false;
+    std::atomic<bool> Original{false};
     std::mutex Lock;
-    std::unordered_map<uint64_t, Replaced> Textures;
-    tq::StockBudget Budget{STOCK_BUDGET_BYTES};
-    std::atomic<uint64_t> Generation{0}, Swapped{0}, Failed{0}, SwappedBytes{0};
-    std::mutex JobLock;
-    // Held by the worker for the whole of one job; taken before Lock, never while holding it.
-    std::mutex WorkLock;
-    std::condition_variable JobWake;
-    std::deque<StockJob> Jobs;
-    std::thread Worker;
+    std::unordered_map<uint64_t, Source> Textures;
     tq::EffectsController<effect_runtime> Effects;
     tq::DlssController<effect_runtime> DLSS;
     tq::AioController AIO;
@@ -107,7 +61,7 @@ struct State {
 };
 
 State* Global = nullptr;
-thread_local Handoff Pending;
+
 
 void OnFpsOverlay(effect_runtime* runtime);
 
@@ -132,58 +86,6 @@ std::wstring ModuleFolder(HMODULE module) {
     while (length && path[length - 1] != L'\\')
         --length;
     return std::wstring(path, length);
-}
-
-uint64_t ChainBytes(uint32_t family, uint32_t width, uint32_t height, uint32_t mips) {
-    uint64_t bytes = 0;
-    for (uint32_t mip = 0; mip < mips; ++mip) {
-        uint32_t row_bytes, rows;
-        tq::LevelSize(family, width, height, mip, row_bytes, rows);
-        bytes += uint64_t(row_bytes) * rows;
-    }
-    return bytes;
-}
-
-// view_format must be typed; a typeless resource takes the format of the view the game binds.
-bool CreateCopy(device* dev, const resource_desc& desc, const subresource_data* levels, format view_format, Replaced& entry) {
-    resource copy{0};
-    if (!dev->create_resource(desc, levels, resource_usage::shader_resource, &copy))
-        return false;
-    resource_view view{0};
-    if (!dev->create_resource_view(copy, resource_usage::shader_resource, resource_view_desc(view_format, 0, desc.texture.levels, 0, 1), &view)) {
-        dev->destroy_resource(copy);
-        return false;
-    }
-    entry.Stock = copy;
-    entry.StockView = view;
-    entry.StockBytes = ChainBytes(tq::FamilyOf(uint32_t(desc.texture.format)), desc.texture.width, desc.texture.height, desc.texture.levels);
-    if (desc.texture.format == format::b4g4r4a4_unorm)
-        entry.StockBytes = ChainBytes(4, desc.texture.width, desc.texture.height, desc.texture.levels)/2;
-    return true;
-}
-
-void DestroyCopy(device* dev, Replaced& entry) {
-    if (entry.StockView.handle)
-        dev->destroy_resource_view(entry.StockView);
-    if (entry.Stock.handle)
-        dev->destroy_resource(entry.Stock);
-    entry.Stock = {0};
-    entry.StockView = {0};
-    entry.StockBytes = 0;
-}
-
-// Caller holds Global->Lock. Destroys the copies of any textures the budget evicts.
-bool Admit(device* dev, uint64_t handle, Replaced& entry) {
-    std::vector<uint64_t> evicted;
-    if (!Global->Budget.Admit(handle, entry.StockBytes, evicted)) {
-        DestroyCopy(dev, entry);
-        return false;
-    }
-    for (uint64_t victim : evicted) {
-        if (auto it = Global->Textures.find(victim); it != Global->Textures.end() && victim != handle)
-            DestroyCopy(dev, it->second);
-    }
-    return true;
 }
 
 // EQ2's resources belong to its DX11 device. DLSS also owns a DX12 compositor;
@@ -222,263 +124,101 @@ bool OnRendererUpdate(device*dev,const void*data,resource r,uint64_t offset,uint
 }
 
 
-bool OnCreateResource(device* dev, resource_desc& desc, subresource_data* initial_data, resource_usage) {
-    if (!GameDevice(dev)) return false;
-    Pending.Row = nullptr;
-    if (desc.type != resource_type::texture_2d || !initial_data || desc.texture.depth_or_layers != 1 || !desc.texture.levels ||
-        desc.texture.levels > 16 || (desc.flags & resource_flags::cube_compatible) == resource_flags::cube_compatible)
-        return false;
+// Use the original bytes during init only. The game finishes creating its
+// texture unchanged and may use it immediately, even on a cold cache miss.
+void OnInitResource(device* dev, const resource_desc& desc, const subresource_data* initial_data,
+                    resource_usage, resource handle) {
+    if (!GameDevice(dev) || tq::TextureStream::Creating || !handle.handle ||
+        desc.type != resource_type::texture_2d || !initial_data || desc.texture.depth_or_layers != 1 ||
+        !desc.texture.levels || desc.texture.levels > 16 || desc.texture.samples != 1 ||
+        (desc.flags & (resource_flags::dynamic | resource_flags::cube_compatible)) != resource_flags::none ||
+        (desc.usage & (resource_usage::render_target | resource_usage::unordered_access |
+                       resource_usage::depth_stencil)) != resource_usage::undefined)
+        return;
     const bool packed = desc.texture.format == format::b4g4r4a4_unorm;
     const uint32_t family = packed ? 4 : tq::FamilyOf(uint32_t(desc.texture.format));
     const tq::Layout layout{desc.texture.width, desc.texture.height, desc.texture.levels, family};
-    if (!family || !Global->Map.Layouts.contains(layout))
-        return false;
+    if (!family || !Global->Map.Layouts.contains(layout)) return;
     tq::Subresource levels[16];
-    for (uint32_t mip = 0; mip < desc.texture.levels; ++mip)
+    for (uint32_t mip = 0; mip < desc.texture.levels; ++mip) {
+        uint32_t pitch, rows;
+        tq::LevelSize(family, layout.Width, layout.Height, mip, pitch, rows);
+        if (!initial_data[mip].data || initial_data[mip].row_pitch < (packed ? pitch/2 : pitch)) return;
         levels[mip] = {initial_data[mip].data, initial_data[mip].row_pitch};
+    }
     XXH128_hash_t key;
     if (packed) {
-        if (!tq::GlossKey(layout, levels, key)) return false;
-    } else {
-        key = tq::Fingerprint(layout, levels);
+        if (!tq::GlossKey(layout, levels, key)) return;
+    } else key = tq::Fingerprint(layout, levels);
+    if (const auto* row = Global->Map.Find(key, layout)) {
+        try {
+            std::lock_guard lock(Global->Lock);
+            Global->Textures.insert_or_assign(handle.handle, Source{dev, row});
+        } catch (const std::bad_alloc&) {} // stock remains valid
     }
-    const tq::MapRow* row = Global->Map.Find(key, layout);
-    if (!row)
-        return false;
-    const bool material = tq::IsMaterial(Global->Map,*row);
-    if (packed) {
-        const auto kind = tq::RegularMaterial(Global->Map,*row);
-        if (kind != tq::MaterialKind::Gloss &&
-            !(kind==tq::MaterialKind::None && material && row->Width==256)) return false;
-    }
-    const unsigned char* pixels = Global->Reader->Read(*row);
-    if (!pixels || ChainBytes(family, row->TargetWidth, row->TargetHeight, row->TargetMips) != row->PixelBytes) {
-        if (Global->Failed++ == 0)
-            Log(reshade::log::level::warning, "could not read a texture from the downloaded pack; it stays stock");
-        return false;
-    }
-    if (packed) {
-        thread_local std::vector<unsigned char> converted;
-        if (!tq::PackGloss(pixels,row->PixelBytes,converted)) return false;
-        pixels = converted.data();
-    }
-    Pending.Row = row;
-    Pending.Pixels = pixels;
-    // A typeless texture's view format is only known once the game binds it, so its copy is loaded then.
-    Pending.KeepStock = Global->Original && !format_is_typeless(desc.texture.format);
-    if (Pending.KeepStock) {
-        Pending.Desc = desc;
-        for (uint32_t mip = 0; mip < desc.texture.levels; ++mip)
-            Pending.Levels[mip] = initial_data[mip];
-    }
-    uint64_t offset = 0;
-    // Keep the original subresource count for palette uploads. All native
-    // levels stay available in the verified DDS for the comparison toggle.
-    const uint32_t uploadMips = material ? row->Mips : row->TargetMips;
-    for (uint32_t mip = 0; mip < uploadMips; ++mip) {
-        uint32_t row_bytes, rows;
-        tq::LevelSize(family, row->TargetWidth, row->TargetHeight, mip, row_bytes, rows);
-        if (packed) row_bytes /= 2;
-        initial_data[mip] = {const_cast<unsigned char*>(pixels + offset), row_bytes, row_bytes * rows};
-        offset += uint64_t(row_bytes) * rows;
-    }
-    desc.texture.width = row->TargetWidth;
-    desc.texture.height = row->TargetHeight;
-    desc.texture.levels = uint16_t(uploadMips);
-    ++Global->Swapped;
-    Global->SwappedBytes += row->PixelBytes;
-    return true;
 }
 
-void OnInitResource(device* dev, const resource_desc& desc, const subresource_data* initial_data, resource_usage, resource handle) {
-    if (!GameDevice(dev)) return;
-    const tq::MapRow* row = Pending.Row;
-    Pending.Row = nullptr;
-    if (!row || desc.type != resource_type::texture_2d || !initial_data || initial_data[0].data != Pending.Pixels)
-        return;
-    Replaced entry{row, ++Global->Generation};
-    if (Pending.KeepStock && !CreateCopy(dev, Pending.Desc, Pending.Levels, Pending.Desc.texture.format, entry))
-        entry = Replaced{row, entry.Generation};
-    std::lock_guard lock(Global->Lock);
-    if (entry.StockView.handle && !(Global->Original && Admit(dev, handle.handle, entry)))
-        DestroyCopy(dev, entry);
-    Global->Textures[handle.handle] = entry;
+void OnInitView(device* dev, resource handle, resource_usage usage, const resource_view_desc&, resource_view view) {
+    if (!GameDevice(dev) || tq::TextureStream::Creating || !view.handle ||
+        (usage & resource_usage::shader_resource) == resource_usage::undefined) return;
+    const tq::MapRow* row = nullptr;
+    {
+        std::lock_guard lock(Global->Lock);
+        const auto it = Global->Textures.find(handle.handle);
+        if (it != Global->Textures.end() && it->second.Owner == dev) row = it->second.Row;
+    }
+    if (!row) return;
+    // Query the resolved DX11 format and range, including implicit views and
+    // typed views of typeless textures. No resource or source pixel is retained.
+    D3D11_SHADER_RESOURCE_VIEW_DESC actual{};
+    reinterpret_cast<ID3D11ShaderResourceView*>(view.handle)->GetDesc(&actual);
+    Global->Stream->Enqueue(reinterpret_cast<uintptr_t>(dev), view.handle, *row, actual);
+}
+
+void OnDestroyView(device* dev, resource_view view) {
+    if (GameDevice(dev)) Global->Stream->Forget(view.handle);
 }
 
 void OnDestroyResource(device* dev, resource handle) {
     if (!GameDevice(dev)) return;
     std::lock_guard lock(Global->Lock);
-    auto it = Global->Textures.find(handle.handle);
-    if (it == Global->Textures.end())
-        return;
-    DestroyCopy(dev, it->second);
-    Global->Budget.Release(handle.handle);
-    Global->Textures.erase(it);
+    Global->Textures.erase(handle.handle);
 }
 
-// Worker thread: loads stock copies of textures that already existed when
-// Original was selected. Never runs on the render thread.
-void StockWorker() {
-    std::vector<unsigned char> buffer;
-    for (;;) {
-        StockJob job;
-        std::unique_lock work(Global->WorkLock, std::defer_lock);
-        {
-            std::unique_lock lock(Global->JobLock);
-            Global->JobWake.wait(lock, [] { return Global->Stopping || !Global->Jobs.empty(); });
-            if (Global->Stopping)
-                return;
-            work.lock();
-            job = Global->Jobs.front();
-            Global->Jobs.pop_front();
-        }
-        Replaced copy{job.Row, job.Generation};
-        bool loaded = false;
-        if (Global->Original) {
-            const tq::MapRow& row = *job.Row;
-            const bool material = tq::IsMaterial(Global->Map,row);
-            const bool packed = job.Desc.texture.format == format::b4g4r4a4_unorm;
-            const size_t bytes = size_t(ChainBytes(row.Family,row.Width,row.Height,row.Mips));
-            const unsigned char* original = nullptr;
-            if (material) {
-                // The game's VPK stores one index per pixel. The local assembler
-                // preserved the expanded, original mip chain at the end of the DDS.
-                const auto* target = Global->Reader->Read(row);
-                if (target && row.PixelBytes >= bytes)
-                    original = target + (row.PixelBytes-bytes);
-            } else {
-                const size_t at = Global->Paks->Read(row,buffer);
-                if (at && at + bytes <= buffer.size()) original = buffer.data()+at;
-            }
-            std::vector<unsigned char> compact;
-            if (original && (!packed || tq::PackGloss(original,bytes,compact))) {
-                subresource_data levels[16];
-                tq::Subresource check[16];
-                uint64_t offset = 0;
-                for (uint32_t mip = 0; mip < row.Mips; ++mip) {
-                    uint32_t row_bytes, rows;
-                    tq::LevelSize(row.Family, row.Width, row.Height, mip, row_bytes, rows);
-                    const uint32_t pitch = packed ? row_bytes/2 : row_bytes;
-                    levels[mip] = {packed ? compact.data()+offset/2 : const_cast<unsigned char*>(original+offset), pitch, pitch*rows};
-                    check[mip] = {original + offset, row_bytes};
-                    offset += uint64_t(row_bytes) * rows;
-                }
-                const XXH128_hash_t key = tq::Fingerprint({row.Width, row.Height, row.Mips, row.Family}, check);
-                resource_desc desc = job.Desc;
-                desc.texture.width = row.Width;
-                desc.texture.height = row.Height;
-                desc.texture.levels = uint16_t(row.Mips);
-                loaded = key.low64 == row.KeyLow && key.high64 == row.KeyHigh && CreateCopy(job.Device, desc, levels, job.ViewFormat, copy);
-            }
-        }
-        std::lock_guard lock(Global->Lock);
-        auto it = Global->Textures.find(job.Handle);
-        const bool current = it != Global->Textures.end() && it->second.Generation == job.Generation;
-        if (current)
-            it->second.Queued = false;
-        if (!loaded)
-            continue;
-        if (!current || !Global->Original || it->second.StockView.handle || !Admit(job.Device, job.Handle, copy)) {
-            DestroyCopy(job.Device, copy);
-            continue;
-        }
-        it->second.Stock = copy.Stock;
-        it->second.StockView = copy.StockView;
-        it->second.StockBytes = copy.StockBytes;
-    }
+void OnInitDevice(device* dev) {
+    if (!GameDevice(dev)) return;
+    const bool concurrent = Global->Stream->RegisterDevice(reinterpret_cast<uintptr_t>(dev),
+        reinterpret_cast<ID3D11Device*>(dev->get_native()));
+    Log(reshade::log::level::info, concurrent ? "DX11 background texture uploads enabled" :
+        "DX11 background file loads enabled with frame-budgeted uploads");
 }
 
-// Drops the device's queued jobs, waits out the one in flight, then releases
-// every stock copy so nothing touches the device after it is gone.
 void OnDestroyDevice(device* dev) {
     if (!GameDevice(dev)) return;
-    {
-        std::lock_guard lock(Global->JobLock);
-        std::erase_if(Global->Jobs, [dev](const StockJob& job) { return job.Device == dev; });
-    }
-    {
-        std::lock_guard work(Global->WorkLock);
-    }
+    Global->Stream->ForgetDevice(reinterpret_cast<uintptr_t>(dev));
     std::lock_guard lock(Global->Lock);
-    for (auto& [handle, entry] : Global->Textures) {
-        DestroyCopy(dev, entry);
-        Global->Budget.Release(handle);
-    }
-    Global->Textures.clear();
+    std::erase_if(Global->Textures, [dev](const auto& item) { return item.second.Owner == dev; });
 }
 
-void OnPushDescriptors(command_list* cmd, shader_stage stages, pipeline_layout layout, uint32_t param, const descriptor_table_update& update) {
-    if (!cmd || !GameDevice(cmd->get_device())) return;
-    if (update.type != descriptor_type::texture_shader_resource_view || !update.count || update.count > 128)
-        return;
-    device* dev = cmd->get_device();
-    const auto* bound = static_cast<const resource_view*>(update.descriptors);
-    resource_view views[128];
-    bool changed = false;
-    std::vector<StockJob> queue;
-    {
-        std::lock_guard lock(Global->Lock);
-        for (uint32_t i = 0; i < update.count; ++i) {
-            views[i] = bound[i];
-            if (!bound[i].handle)
-                continue;
-            const resource texture = dev->get_resource_from_view(bound[i]);
-            auto it = Global->Textures.find(texture.handle);
-            if (it == Global->Textures.end())
-                continue;
-            Replaced& entry = it->second;
-            if (entry.StockView.handle) {
-                Global->Budget.Touch(it->first);
-                views[i] = entry.StockView;
-                changed = true;
-            } else if (!entry.Queued) {
-                entry.Queued = true;
-                queue.push_back({dev, it->first, entry.Generation, entry.Row, dev->get_resource_desc(texture),
-                                 dev->get_resource_view_desc(bound[i]).format});
-            }
-        }
-    }
-    if (!queue.empty()) {
-        std::lock_guard lock(Global->JobLock);
-        for (StockJob& job : queue)
-            Global->Jobs.push_back(job);
-        Global->JobWake.notify_one();
-    }
-    if (!changed)
-        return;
-    descriptor_table_update replacement = update;
-    replacement.descriptors = views;
-    cmd->push_descriptors(stages, layout, param, replacement);
+void OnPushDescriptors(command_list* cmd, shader_stage stages, pipeline_layout layout, uint32_t param,
+                       const descriptor_table_update& update) {
+    if (!cmd || update.type != descriptor_type::texture_shader_resource_view || Global->Original.load() ||
+        !GameDevice(cmd->get_device())) return;
+    Global->Stream->Resolve(reinterpret_cast<uintptr_t>(cmd->get_device()), false,
+        static_cast<const resource_view*>(update.descriptors), update.count, [&](resource_view* views) {
+            auto replacement = update;
+            replacement.descriptors = views;
+            cmd->push_descriptors(stages, layout, param, replacement);
+        });
 }
 
-// Runs on the render thread, the only thread that raises push_descriptors, so
-// changing that event's registration here cannot race its invocation. This
-// relies on the game binding shader resources only on the immediate context:
-// deferred-context command lists would raise push_descriptors on other threads.
 void OnPresent(command_queue* queue, swapchain* surface, const rect*, const rect*, uint32_t, const rect*) {
     if (!queue || !GameDevice(queue->get_device()) || !surface || !surface->get_hwnd()) return;
     const bool original = Global->Original;
     Global->WorldGraphics.Reconcile(Global->Config.WorldGraphics, original);
     Global->AIO.Reconcile(Global->Config.DLSS && Global->Config.DLSSBackend == "aio", original);
-    if (original == Global->PushRegistered)
-        return;
-    Global->PushRegistered = original;
-    if (original) {
-        reshade::register_event<reshade::addon_event::push_descriptors>(&OnPushDescriptors);
-        return;
-    }
-    reshade::unregister_event<reshade::addon_event::push_descriptors>(&OnPushDescriptors);
-    {
-        std::lock_guard lock(Global->JobLock);
-        Global->Jobs.clear();
-    }
-    device* dev = queue->get_device();
-    std::lock_guard lock(Global->Lock);
-    for (auto& [handle, entry] : Global->Textures) {
-        DestroyCopy(dev, entry);
-        entry.Queued = false;
-        Global->Budget.Release(handle);
-    }
+    auto* dev = queue->get_device();
+    Global->Stream->Present(reinterpret_cast<uintptr_t>(dev), reinterpret_cast<ID3D11Device*>(dev->get_native()));
 }
 
 bool OwnedEffectsEnabled() {
@@ -890,6 +630,14 @@ void OnTextureQuestOverlay(effect_runtime* runtime) {
         ImGui::TreePop();
     }
     if (ImGui::TreeNode("Debug")) {
+        const auto cache = Global->Reader->Snapshot();
+        const auto jobs = Global->Stream->Snapshot();
+        ImGui::Text("Texture RAM: %zu / 1024 MiB, %zu files, %llu hits, %llu reads",
+                    cache.Bytes >> 20, cache.Entries, cache.Hits, cache.Loads);
+        ImGui::Text("Background: %zu queued, %zu loading, %zu ready, %llu applied",
+                    jobs.Waiting, jobs.Working, jobs.Ready, jobs.Uploaded);
+        ImGui::Text("Failed: %llu   Queue full: %llu   Peak publish batch: %.2f ms",
+                    jobs.Failed, jobs.Overflow, double(jobs.MaxUploadUs) / 1000.0);
         if (aioSelected) DrawAioControls(original, AioPanel::Debug);
         if (Global->Config.WorldGraphics) {
             if (!Global->WorldGraphics.DrawDebug(runtime))
@@ -931,13 +679,21 @@ void Start(HMODULE module, HMODULE reshadeModule) {
         return;
     }
     state->Reader = std::make_unique<tq::DDSReader>(state->Config.Downloads, state->Map);
-    state->Paks = std::make_unique<tq::StockPaks>(state->Config.GamePaks, state->Map);
+    state->Stream = std::make_unique<tq::TextureStream>(state->Map, *state->Reader);
+    if (!state->Stream->Start()) {
+        Log(reshade::log::level::error, "cannot start background workers; textures stay stock");
+        delete state;
+        return;
+    }
     state->Shortcut = std::make_unique<tq::Shortcut>(state->Config.Shortcut, state->Original);
     Global = state;
-    reshade::register_event<reshade::addon_event::create_resource>(&OnCreateResource);
+    reshade::register_event<reshade::addon_event::init_resource_view>(&OnInitView);
+    reshade::register_event<reshade::addon_event::destroy_resource_view>(&OnDestroyView);
+    reshade::register_event<reshade::addon_event::push_descriptors>(&OnPushDescriptors);
     reshade::register_event<reshade::addon_event::init_resource>(&OnInitResource);
     reshade::register_event<reshade::addon_event::destroy_resource>(&OnDestroyResource);
     reshade::register_event<reshade::addon_event::present>(&OnPresent);
+    reshade::register_event<reshade::addon_event::init_device>(&OnInitDevice);
     reshade::register_event<reshade::addon_event::destroy_device>(&OnDestroyDevice);
     reshade::register_event<reshade::addon_event::init_effect_runtime>(&OnInitEffectRuntime);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(&OnDestroyEffectRuntime);
@@ -957,22 +713,25 @@ void Start(HMODULE module, HMODULE reshadeModule) {
     reshade::register_event<reshade::addon_event::map_buffer_region>(&OnRendererMap);
     reshade::register_event<reshade::addon_event::unmap_buffer_region>(&OnRendererUnmap);
     reshade::register_event<reshade::addon_event::update_buffer_region>(&OnRendererUpdate);
-    Global->Worker = std::thread(StockWorker);
+    Log(reshade::log::level::info, "local test: background loading on, two workers, 1024 MiB cache");
     Global->Shortcut->Start();
     Log(reshade::log::level::info, "loaded " + std::to_string(state->Map.Rows.size()) + " textures from " + std::to_string(state->Map.Archives.size()) + " archives");
 }
 
-// Unregisters every event and joins both threads before freeing Global, so no
+// Unregisters every event and joins all workers before freeing Global, so no
 // add-on code runs once AddonUninit returns and a later AddonInit starts clean.
 void Stop() {
     if (!Global)
         return;
     reshade::unregister_overlay("TextureQuest", &OnTextureQuestOverlay);
     reshade::unregister_event<reshade::addon_event::reshade_overlay_technique>(&OnOverlayTechnique);
-    reshade::unregister_event<reshade::addon_event::create_resource>(&OnCreateResource);
+    reshade::unregister_event<reshade::addon_event::init_resource_view>(&OnInitView);
+    reshade::unregister_event<reshade::addon_event::destroy_resource_view>(&OnDestroyView);
+    reshade::unregister_event<reshade::addon_event::push_descriptors>(&OnPushDescriptors);
     reshade::unregister_event<reshade::addon_event::init_resource>(&OnInitResource);
     reshade::unregister_event<reshade::addon_event::destroy_resource>(&OnDestroyResource);
     reshade::unregister_event<reshade::addon_event::present>(&OnPresent);
+    reshade::unregister_event<reshade::addon_event::init_device>(&OnInitDevice);
     reshade::unregister_event<reshade::addon_event::destroy_device>(&OnDestroyDevice);
     reshade::unregister_event<reshade::addon_event::init_effect_runtime>(&OnInitEffectRuntime);
     reshade::unregister_event<reshade::addon_event::destroy_effect_runtime>(&OnDestroyEffectRuntime);
@@ -994,17 +753,13 @@ void Stop() {
     Global->DLSS.Clear();
     Global->AIO.Clear();
     Global->WorldGraphics.Clear();
-    if (Global->PushRegistered)
-        reshade::unregister_event<reshade::addon_event::push_descriptors>(&OnPushDescriptors);
-    {
-        std::lock_guard lock(Global->JobLock);
-        Global->Stopping = true;
-    }
-    Global->JobWake.notify_all();
-    Global->Worker.join();
     Global->Shortcut->Stop();
-    Log(reshade::log::level::info, "session: " + std::to_string(Global->Swapped.load()) + " swapped, " + std::to_string(Global->Failed.load()) +
-                                       " failed, " + std::to_string(Global->SwappedBytes.load() >> 20) + " MiB");
+    Global->Stream->Stop();
+    const auto jobs = Global->Stream->Snapshot();
+    const auto cache = Global->Reader->Snapshot();
+    Log(reshade::log::level::info, "session: " + std::to_string(jobs.Uploaded) + " swapped, " + std::to_string(jobs.Failed) +
+        " failed, " + std::to_string(jobs.Overflow) + " overflows, " + std::to_string(cache.Hits) + " cache hits, " +
+        std::to_string(cache.Loads) + " reads, " + std::to_string(jobs.WorkerUploads) + " background uploads, peak publish batch " + std::to_string(jobs.MaxUploadUs) + " us");
     delete Global;
     Global = nullptr;
 }

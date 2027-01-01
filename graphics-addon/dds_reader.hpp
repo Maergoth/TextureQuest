@@ -8,69 +8,102 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 
 namespace tq {
 
 class DDSReader {
 public:
-    DDSReader(std::wstring directory, const TextureMap& map) : Directory(std::move(directory)), Map(map) {}
+    using Pixels = std::shared_ptr<const unsigned char>;
+    static constexpr size_t DefaultBytes = 1ull << 30, DefaultEntries = 2048;
+    DDSReader(std::wstring directory, const TextureMap& map, size_t bytes = DefaultBytes, size_t entries = DefaultEntries)
+        : Directory(std::move(directory)), Map(map), CacheLimit(bytes), EntryLimit(entries) {}
 
-    // Until this thread's next Read call, even when another thread evicts it.
-    const unsigned char* Read(const MapRow& row) {
-        thread_local std::shared_ptr<const Bytes> pinned;
-        pinned.reset();
-        if (!Map.Loose || row.Archive >= Map.Archives.size())
-            return nullptr;
+    struct Stats { size_t Bytes, Entries; uint64_t Hits, Loads, Evictions; };
+    Stats Snapshot() {
+        std::lock_guard lock(CacheMutex);
+        return {CachedBytes, Cache.size(), Hits, Loads, Evictions};
+    }
+
+    // The alias owns the entire verified file, even across thread handoff or LRU eviction.
+    Pixels Acquire(const MapRow& row) {
+        if (!Map.Loose || row.Archive >= Map.Archives.size()) return {};
         const MapArchive& file = Map.Archives[row.Archive];
-        if (file.Bytes < 128 || file.Bytes > (64ull << 20) + 4096)
-            return nullptr;
+        if (file.Bytes < 128 || file.Bytes > (64ull << 20) + 4096) return {};
         try {
-            // Serialize misses too: concurrent loads of one object verify once.
-            std::lock_guard lock(CacheMutex);
-            auto found = std::find_if(Cache.begin(), Cache.end(), [&](const Entry& entry) {
-                return entry.Digest == file.Digest && entry.Data->size() == file.Bytes;
-            });
-            if (found != Cache.end()) {
-                pinned = found->Data;
-                Cache.splice(Cache.begin(), Cache, found);
-            } else {
-                pinned = Load(file, row);
-                if (!pinned)
-                    return nullptr;
-                if (pinned->size() <= CacheLimit) {
-                    while (!Cache.empty() && (Cache.size() >= EntryLimit || CachedBytes + pinned->size() > CacheLimit)) {
-                        CachedBytes -= Cache.back().Data->size();
-                        Cache.pop_back();
-                    }
-                    try {
-                        Cache.push_front({file.Digest, pinned});
-                        CachedBytes += pinned->size();
-                    } catch (const std::bad_alloc&) {} // Verified handoff remains usable uncached.
+            auto data = Find(file);
+            if (!data) {
+                // Coalesce duplicate reads without holding the index lock across I/O,
+                // decoding or hashing. Independent digests can load concurrently.
+                std::lock_guard loading(Stripes[file.Digest[0] % Stripes.size()]);
+                data = Find(file);
+                if (!data) {
+                    data = Load(file, row);
+                    if (!data || !Matches(*data, row)) return {};
+                    Store(file, data);
                 }
             }
+            if (!Matches(*data, row)) return {};
+            return Pixels(data, data->data() + row.PixelOffset);
         } catch (const std::bad_alloc&) {
-            pinned.reset();
-            return nullptr;
+            return {};
         }
-        // A cache hit is admitted immutable session content, never a claim
-        // about the current disk file. Eviction/new Reader rechecks the file.
-        // Row geometry and range still apply to every handoff, including hits.
-        if (!Matches(*pinned, row)) {
-            pinned.reset();
-            return nullptr;
-        }
-        return pinned->data() + row.PixelOffset;
+    }
+
+    // Compatibility for offline checks. A thread pin lasts until the next Read.
+    const unsigned char* Read(const MapRow& row) {
+        thread_local Pixels pinned;
+        pinned = Acquire(row);
+        return pinned.get();
     }
 
 private:
     using Bytes = std::vector<unsigned char>;
-    struct Entry { std::array<unsigned char, 32> Digest; std::shared_ptr<const Bytes> Data; };
-    static constexpr size_t CacheLimit = 64ull << 20, EntryLimit = 16;
+    using Key = std::array<unsigned char, 32>;
+    struct KeyHash {
+        size_t operator()(const Key& key) const noexcept {
+            size_t value;
+            std::memcpy(&value, key.data(), sizeof(value));
+            return value; // The index still compares all 32 bytes.
+        }
+    };
+    struct Entry { Key Digest; std::shared_ptr<const Bytes> Data; };
     std::wstring Directory;
     const TextureMap& Map;
+    const size_t CacheLimit, EntryLimit;
     std::mutex CacheMutex;
+    std::array<std::mutex, 64> Stripes;
     std::list<Entry> Cache;
-    size_t CachedBytes = 0; // Cache ownership only; active thread pins may outlive eviction.
+    std::unordered_map<Key, std::list<Entry>::iterator, KeyHash> Index;
+    size_t CachedBytes = 0;
+    uint64_t Hits = 0, Loads = 0, Evictions = 0;
+
+    std::shared_ptr<const Bytes> Find(const MapArchive& file) {
+        std::lock_guard lock(CacheMutex);
+        auto it = Index.find(file.Digest);
+        if (it == Index.end() || it->second->Data->size() != file.Bytes) return {};
+        ++Hits;
+        Cache.splice(Cache.begin(), Cache, it->second);
+        return it->second->Data;
+    }
+
+    void Store(const MapArchive& file, const std::shared_ptr<const Bytes>& data) {
+        std::lock_guard lock(CacheMutex);
+        ++Loads;
+        if (!EntryLimit || data->size() > CacheLimit || Index.contains(file.Digest)) return;
+        try {
+            Cache.push_front({file.Digest, data});
+            try { Index.emplace(file.Digest, Cache.begin()); }
+            catch (const std::bad_alloc&) { Cache.pop_front(); return; }
+        } catch (const std::bad_alloc&) { return; } // hand off uncached
+        CachedBytes += data->size();
+        while (Cache.size() > EntryLimit || CachedBytes > CacheLimit) {
+            Index.erase(Cache.back().Digest);
+            CachedBytes -= Cache.back().Data->size();
+            Cache.pop_back();
+            ++Evictions;
+        }
+    }
 
     std::shared_ptr<const Bytes> Load(const MapArchive& file, const MapRow& row) const {
         auto buffer = std::make_shared<Bytes>();
