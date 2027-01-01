@@ -1,16 +1,26 @@
-# Stock and TextureQuest, up close
+# Original EQ2 and TextureQuest, up close
 
-Original game geometry, with matching cameras and lighting. **Original stock** uses native texture sizes, often 512 × 512; the Leviathan body is originally 1024 × 1024. TextureQuest examples use exact packed, released textures. Click an image for the full-size comparison.
+## In game · Spaulders of Righteousness
 
-These are **3D previews, not in-game screenshots**. Complete objects and their material layers are assembled; terrain is a cropped mesh patch. Lighting and static poses are approximations. Sharper textures can expose existing seams and repeating patterns.
+Follow the curved ridges across the shoulders, then look at the engraved trim and the raised pattern on the breastplate. Select either screenshot to see it at full resolution.
 
-## Armor
+| Original EQ2 | TextureQuest |
+| :---: | :---: |
+| [![Original EQ2 armor with stepped ridges on the silver shoulder plates](images/righteousness-original.png)](https://raw.githubusercontent.com/Maergoth/TextureQuest/main/docs/images/righteousness-original.png) | [![TextureQuest armor with smooth, sharply defined ridges and detailed silver trim](images/righteousness-texturequest.png)](https://raw.githubusercontent.com/Maergoth/TextureQuest/main/docs/images/righteousness-texturequest.png) |
+
+## 3D previews
+
+The comparisons below use the same camera, lighting and original game geometry on both sides. **Original stock** shows the native textures, often 512 × 512. **TextureQuest** shows the textures from the released pack. Select any image for a closer look.
+
+Lighting and poses approximate what you see in game. Sharper textures can reveal existing seams and repeating patterns.
+
+### Armor
 
 Faydark plate armor on its complete original chest mesh, with embossed metal, scrollwork and fitted trim. Both source tint masks use neutral customization.
 
 ![Original stock and TextureQuest Faydark ornate plate armor, side by side](images/armor-faydark-plate.png)
 
-## Weapons and shields
+### Weapons and shields
 
 Qeynos Guard, viewed from the front: shield body, gem and rune material are all included. Both tint masks use neutral customization; the two scrolling rune layers share the same frozen instant.
 
@@ -20,7 +30,7 @@ Dragon Sharp blade on its complete original weapon mesh, with its color, bump an
 
 ![Original stock and TextureQuest Dragon Sharp weapon, side by side](images/weapon-dragon-sharp.png)
 
-## Monsters
+### Monsters
 
 The Leviathan, with the complete original 5,054-triangle body mesh and unchanged bump and specular maps on both sides. The close-up shows the mouth, teeth and scales. Left: native 1024 × 1024 color texture. Right: the actual 4096 × 4096 DDS texture from the released 1.1 pack, with its color finish and compression.
 
@@ -36,7 +46,7 @@ Flesh Golem, including both the head/chest and arms/legs material groups. The cl
 
 ![Original stock and TextureQuest Flesh golem, side by side](images/monster-flesh-golem.png)
 
-## Player faces
+### Player faces
 
 Dark Elf, with the complete original female model and its separate eye and mouth material. Left: native 512-square skin and 256-square eye/mouth artwork. Right: the exact released 1024-square DDS textures. The close-up uses the same pose, customization, camera and lighting on both sides.
 
@@ -44,7 +54,7 @@ Dark Elf, with the complete original female model and its separate eye and mouth
 
 [Face comparison provenance](face-comparison-provenance.json) records native sources, released DDS identities, complete geometry, the shared camera and exact browser export.
 
-## Architecture and signage
+### Architecture and signage
 
 Bakery artwork on the complete original easel assembly, including the sign, canvas backing and iron stand.
 
@@ -54,13 +64,13 @@ Freeport wooden door, with original wood grain, iron braces and rivets, plus the
 
 ![Original stock and TextureQuest Freeport wooden door, side by side](images/wooden-door.png)
 
-## Terrain
+### Terrain
 
 Darklight Woods grass on a contiguous patch of its actual terrain mesh. The base texture and terrain overlay use their original separate UV sets. This is a close-up patch, not a recreation of the whole zone.
 
 ![Original stock and TextureQuest Darklight Woods layered terrain, side by side](images/terrain-darklight.png)
 
-## How these comparisons were made
+## How the 3D previews were made
 
 Examples were decoded from the released DDS files, including the pack's color finish and compression. The previews apply no extra color correction. Original geometry, UV coordinates, cameras and lighting are shared. Proven color layers, tint masks and protected surface maps are included; scrolling layers use a shared frozen instant. Exact game lighting, animation, particles and supplied mip chains are not reproduced.
 

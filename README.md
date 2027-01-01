@@ -20,6 +20,15 @@ Keep EQ2’s original lighting or add new lights, shadows and anti-aliasing.
 
 [windows-installer]: https://github.com/Maergoth/TextureQuest/releases/download/v1.13.39/TextureQuest-Installer-1.13.39-windows-x64.zip
 
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/tower-of-the-moon-still.webp">
+    <img src="docs/media/tower-of-the-moon.webp" width="704" alt="Lights circle a golden orrery, then a swirling spell casts blue and violet light across the walls and floor.">
+  </picture>
+  <br>
+  <strong>In-game lighting</strong> · <a href="https://raw.githubusercontent.com/Maergoth/TextureQuest/main/docs/media/tower-of-the-moon.mp4">Download the full-resolution video (15 seconds, 52 MB)</a>
+</p>
+
 ## Download and install
 
 **First install** · Windows 64-bit · About **33 GB** to download and **52 GB** on disk, plus temporary space. The [installer ZIP][windows-installer] is about 240 MB. The launcher downloads the texture pack during setup.
@@ -81,9 +90,11 @@ The launcher clears temporary app copies after a successful restart. It also che
 
 ## Examples
 
-[![Faydark plate armor comparison on the same chest mesh, original and TextureQuest](docs/images/armor-faydark-plate.png)](docs/GALLERY.md)
+[![Faydark plate armor comparison on the same chest mesh, original and TextureQuest](docs/images/armor-faydark-plate.png)](docs/GALLERY.md#armor)
 
-[Compare armor, faces, creatures, signs and terrain](docs/GALLERY.md) on original game models in matched 3D previews. [Download the full 60 FPS launcher video (MP4, 6.6 MB)](https://raw.githubusercontent.com/Maergoth/TextureQuest/main/src/assets/texturequest-banner.mp4).
+[Compare the Spaulders of Righteousness in game](docs/GALLERY.md) or [browse 3D previews of armor, faces, creatures and terrain](docs/GALLERY.md#3d-previews).
+
+[Download the full 60 FPS launcher video (MP4, 6.6 MB)](https://raw.githubusercontent.com/Maergoth/TextureQuest/main/src/assets/texturequest-banner.mp4).
 
 ## Credits and ownership
 
