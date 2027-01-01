@@ -1,4 +1,4 @@
-"""Verified portable-app updates, staged outside the application being replaced.
+"""Verified portable-app updates, staged outside the managed application roots.
 
 Only MANAGED roots move. The portable ``app_dir/data`` tree and every unknown
 application-root entry are never enumerated, copied or removed. A helper READY
@@ -546,7 +546,10 @@ def _request(path, nonce):
     if set(value) != required or value["schema"] not in (REQUEST_SCHEMA, LOCAL_REQUEST_SCHEMA) or value["nonce"] != nonce:
         raise AppUpdateError("App-update request identity mismatch")
     app, data = _layout(value["app_dir"], value["data_dir"])
-    stage = _plain(app.parent / (".TextureQuest-update-" + nonce))
+    # Older launchers start the new helper from a sibling of the portable app.
+    # New requests stay under the portable root, away from the user's Desktop.
+    base = app if _same_path(path.parent.parent, app) else app.parent
+    stage = _plain(base / (".TextureQuest-update-" + nonce))
     if not _same_path(path, stage / "request.json") or _identity(stage) != value["stage_identity"] or _identity(app) != value["app_identity"]:
         raise AppUpdateError("Application or update directory identity changed")
     parent = _valid_process(value["parent"])
@@ -584,7 +587,7 @@ def _local_bootstrap(value):
 def _stage_verified_archive(installer, archive, *, app, data, current_version, parent, old, report, bootstrap=None):
     """Common protected extraction/inventory path after each mode's admission."""
     nonce = uuid.uuid4().hex
-    stage = _plain(app.parent / (".TextureQuest-update-" + nonce))
+    stage = _plain(app / (".TextureQuest-update-" + nonce))
     stage.mkdir()
     _progress(report, "verify", "Verifying and staging the new app")
     payload_parent = stage / "payload"
@@ -700,7 +703,7 @@ def stage_update(installer_result, *, app_dir, data_dir, current_version, report
         _progress(report, 'refresh', 'A newer verified app is available: ' + fresh['version'] +
                   ' (previously offered ' + selected['version'] + '). Updating to ' + fresh['version'] + '.')
     fresh = _installer(fresh, current_version)
-    download = _plain(app.parent / (".TextureQuest-download-" + uuid.uuid4().hex + ".zip"))
+    download = _plain(app / (".TextureQuest-download-" + uuid.uuid4().hex + ".zip"))
     downloaded = None
     try:
         downloaded = _download(fresh, download, opener, report)
@@ -897,8 +900,8 @@ def apply_update(request_path, nonce, smoke_test=False, *, processes=None):
                                 "Application backups and details remain in " + str(stage) + ". " + str(rollback_error))
         return 2
     finally:
-        # Staged files/backups remain for diagnostics. A cleanup error cannot
-        # turn a durable successful commit into a failed or rolled-back update.
+        # The helper cannot delete its own executable. The new launcher checks
+        # for a durable commit after this process releases the lock and exits.
         if lock is not None and lock_id is not None:
             try:
                 if _identity(lock) == lock_id and _load(lock).get("nonce") == nonce:
@@ -930,6 +933,182 @@ def acknowledge_startup(request_path, nonce, *, app_dir, data_dir, version, proc
     if not processes.alive(_valid_process(launched.get("helper"))):
         raise AppUpdateError("App updater exited before startup acknowledgement")
     return _receipt(stage, "startup-ack.json", pin, nonce, child=child, version=version)
+
+
+def _cleanup_inventory(stage, request, pin, nonce, processes):
+    """Prove that the helper exited after this exact child acknowledged this update."""
+    def receipt(name):
+        doc = _bound_receipt(stage, name, pin, nonce)
+        if doc["schema"] != "texturequest-app-update-" + name[:-5] + "-v1":
+            raise AppUpdateError("Unexpected update receipt")
+        return doc
+
+    result = receipt("result.json")
+    if result.get("status") != "committed" or result.get("version") != request["target_version"]:
+        raise AppUpdateError("Update not committed")
+    helper, child = _valid_process(result["helper"]), _valid_process(result["child"])
+    if (not _same_path(helper["exe"], stage / "payload/TextureQuest/TextureQuest.exe")
+            or not _same_path(child["exe"], Path(request["app_dir"]) / "TextureQuest.exe")
+            or processes.alive(helper)):
+        raise AppUpdateError("Updater still running or process identity changed")
+    ack = receipt("startup-ack.json")
+    if ack["child"] != child or ack["version"] != result["version"]:
+        raise AppUpdateError("Unconfirmed restart")
+    records = ["apply-claim.json", "helper-ready.json", "launched.json"]
+    for name in records:
+        doc = receipt(name)
+        if doc["helper"] != helper or (name == "launched.json" and doc["child"] != child):
+            raise AppUpdateError("Update launch mismatch")
+    for prefix in ("old-", "new-"):
+        for name in MANAGED:
+            record = prefix + name.replace(".", "_") + ".json"
+            if receipt(record)["managed_root"] != name:
+                raise AppUpdateError("Incomplete replacement")
+            records.append(record)
+
+    files = {}
+    dirs = {stage / "failed-new", stage / "install"}
+    for folder, key in (("backup", "old_bundle"), ("payload/TextureQuest", "new_bundle")):
+        root = stage / folder
+        bundle = request[key]
+        for name, expected in bundle["files"].items():
+            files[root / _relative(name)] = expected
+        files[root / "BUILD-MANIFEST.json"] = bundle["manifest"]
+        for name in DIRECTORIES:
+            dirs.add(root / name)
+    for path in list(files) + list(dirs):
+        parent = path.parent
+        while parent != stage:
+            dirs.add(parent)
+            parent = parent.parent
+    records += ["startup-ack.json", "result.json", "request.json"]
+    marker = stage / "cleanup-started.json"
+    resuming = marker.exists()
+    if resuming:
+        receipt(marker.name)
+    known = dirs | set(files) | {stage / name for name in records}
+    if resuming:
+        known.add(marker)
+    # Include empty directories. Never traverse an unverified entry, a junction
+    # or a symlink, or accept a user's extra file alongside a managed root.
+    present = set()
+    stack = [stage]
+    while stack:
+        for entry in stack.pop().iterdir():
+            if entry not in known:
+                raise AppUpdateError("Unrecognized update content")
+            if entry in dirs:
+                if not _plain(entry).is_dir():
+                    raise AppUpdateError("Update directory replaced")
+                stack.append(entry)
+            present.add(entry)
+    if not resuming and present != known:
+        raise AppUpdateError("Incomplete staging tree")
+    # Validate every file before the first removal. On a sharing violation or
+    # interrupted cleanup, retry against the same inventory at startup.
+    stamps = {}
+    for path, expected in files.items():
+        if path in present:
+            stamps[path] = _cleanup_stamp(path)
+            if _file(path) != expected:
+                raise AppUpdateError("Update contents changed")
+    for name in records:
+        stamps[stage / name] = _cleanup_stamp(stage / name)
+    return stamps, dirs & present, marker
+
+
+def _cleanup_stamp(path):
+    entry = _plain(path).stat()
+    if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1:
+        raise AppUpdateError("Update file replaced")
+    return entry.st_dev, entry.st_ino, entry.st_size, entry.st_mtime_ns
+
+
+def cleanup_completed(app_dir, data_dir, version, *, processes=None):
+    """Reclaim committed updates only. An unavailable or ambiguous stage is left alone."""
+    processes = processes or WindowsProcesses()
+    app, data = _layout(app_dir, data_dir)
+    removed = 0
+    installed = None
+    for base in (app, app.parent):
+        for stage in base.glob(".TextureQuest-update-*"):
+            nonce = stage.name.removeprefix(".TextureQuest-update-")
+            if not _NONCE.fullmatch(nonce):
+                continue
+            try:
+                path = _plain(stage / "request.json")
+                if not _same_path(_load(path)["app_dir"], app):
+                    continue
+                req, path, owner, portable, verified = _request(path, nonce)
+                if (owner != app or portable != data or verified != stage
+                        or latest.version_number(req["target_version"]) > latest.version_number(version)):
+                    continue
+                pin = _file(path, MAX_JSON)
+                stamps, dirs, marker = _cleanup_inventory(stage, req, pin, nonce, processes)
+                if installed is None:
+                    installed = _bundle(app, version)
+                if req["target_version"] == version and installed != req["new_bundle"]:
+                    continue
+                _guard(req, path, stage)
+                if _file(path, MAX_JSON) != pin:
+                    continue
+                if not marker.exists():
+                    _receipt(stage, marker.name, pin, nonce)
+                marker_stamp = _cleanup_stamp(marker)
+                # Never recursively delete a path by prefix. Remove known files
+                # individually, then only empty directories, with receipts last.
+                for entry, stamp in stamps.items():
+                    if entry.parent != stage:
+                        _unlink_verified(entry, stamp)
+                for folder in sorted(dirs, key=lambda p: len(p.parts), reverse=True):
+                    _plain(folder).rmdir()
+                for entry, stamp in stamps.items():
+                    if entry.parent == stage:
+                        _unlink_verified(entry, stamp)
+                _unlink_verified(marker, marker_stamp)
+                _plain(stage).rmdir()
+                removed += 1
+            except (AppUpdateError, OSError, TypeError, KeyError, ValueError, AttributeError):
+                continue
+    return removed
+
+
+def _unlink_verified(path, stamp):
+    if _cleanup_stamp(path) != stamp:
+        raise AppUpdateError("File changed during cleanup")
+    path.unlink()
+
+
+def start_cleanup(app_dir, data_dir, version, *, acknowledged=None):
+    """Run off the UI thread. The old helper may still be validating our ACK."""
+    import threading
+
+    def work():
+        try:
+            processes = WindowsProcesses()
+            if acknowledged:
+                path, nonce = acknowledged
+                _, path, app, _, stage = _request(path, nonce)
+                if not _same_path(app, app_dir):
+                    return
+                launch = _bound_receipt(stage, "launched.json", _file(path, MAX_JSON), nonce)
+                helper = _valid_process(launch["helper"])
+                deadline = time.monotonic() + ACK_SECONDS
+                while processes.alive(helper):
+                    if time.monotonic() >= deadline:
+                        return
+                    time.sleep(.2)
+            cleanup_completed(app_dir, data_dir, version, processes=processes)
+        except Exception:
+            # A failed housekeeping pass must never interrupt setup or launch.
+            return
+
+    thread = threading.Thread(target=work, name="completed-app-updates", daemon=True)
+    try:
+        thread.start()
+    except RuntimeError:
+        return None
+    return thread
 
 
 def failure_message(request_path, nonce):

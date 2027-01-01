@@ -1712,6 +1712,10 @@ def finish_app_update_startup(app, request, nonce, *, failed=False, smoke_test=F
             if not smoke_test:
                 app.post_update_setup = True
                 app.root.after(200, app.check_updates)
+                if getattr(sys, "frozen", False):
+                    from texturequest_self_update import start_cleanup
+                    start_cleanup(Path(sys.executable).resolve().parent, app.state_dir, app.app_version,
+                                  acknowledged=(request, nonce))
     except Exception as error:
         app.set_message("The app update could not be confirmed: " + str(error), error=True)
 
@@ -1782,6 +1786,10 @@ def main(argv=None):
     if args.app_update_ack or args.app_update_failed:
         root.after_idle(lambda: finish_app_update_startup(app, args.app_update_ack or args.app_update_failed,
             args.update_nonce, failed=bool(args.app_update_failed), smoke_test=args.smoke_test))
+    elif getattr(sys, "frozen", False) and not args.smoke_test and not args.data_dir:
+        # Retry if the previous session ended before its helper released the files.
+        from texturequest_self_update import start_cleanup
+        start_cleanup(Path(sys.executable).resolve().parent, app.state_dir, app.app_version)
     if args.smoke_test:
         root.update_idletasks()
         root.withdraw()

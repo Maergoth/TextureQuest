@@ -79,6 +79,7 @@ class AppSelfUpdateUI(unittest.TestCase):
         self.app=fake_app(self.folder);self.request=dict(request_path=str(self.folder/'request.json'),nonce='b'*32,target_version='1.3.6',app_dir=str(self.folder),data_dir=str(self.app.state_dir))
         self.ready=dict(self.request,status='helper_ready')
         self.backend=types.SimpleNamespace(stage_update=MagicMock(return_value=self.request),launch_updater=MagicMock(return_value=self.ready),apply_update=MagicMock(return_value=0),acknowledge_startup=MagicMock(),failure_message=MagicMock(return_value='The old app was restored after the update failed.'))
+        self.backend.start_cleanup=MagicMock()
         self.stack=ExitStack();self.addCleanup(self.stack.close)
         self.stack.enter_context(patch.dict(sys.modules,{'texturequest_self_update':self.backend}))
         self.stack.enter_context(patch.object(module.sys,'frozen',True,create=True));self.stack.enter_context(patch.object(module.sys,'executable',str(self.exe)))
@@ -155,6 +156,15 @@ class AppSelfUpdateUI(unittest.TestCase):
             module.main(['--data-dir',str(app.state_dir),'--app-update-ack',self.request['request_path'],'--update-nonce',self.request['nonce']])
         self.assertEqual(order,['initialized','ack']);self.assertIn('layout',root.order)
         self.backend.acknowledge_startup.assert_called_once_with(Path(self.request['request_path']),self.request['nonce'],app_dir=self.folder,data_dir=app.state_dir,version='1.3.5')
+        self.backend.start_cleanup.assert_called_once_with(self.folder,app.state_dir,'1.3.5',
+            acknowledged=(Path(self.request['request_path']),self.request['nonce']))
+
+    def test_portable_launch_retries_cleanup_except_for_custom_data(self):
+        with patch.object(module.tk,'Tk',return_value=Root()),patch.object(module,'TextureQuestApp',return_value=self.app):
+            module.main(['--data-dir',str(self.app.state_dir)])
+            self.backend.start_cleanup.assert_not_called()
+            module.main([])
+            self.backend.start_cleanup.assert_called_once_with(self.folder,self.app.state_dir,'1.3.5')
 
     def test_invisible_startup_waits_ack_error_is_visible_and_rollback_notice_never_acks(self):
         self.app.root.visible=False;module.finish_app_update_startup(self.app,self.request['request_path'],self.request['nonce'])
@@ -163,6 +173,7 @@ class AppSelfUpdateUI(unittest.TestCase):
         module.finish_app_update_startup(self.app,self.request['request_path'],self.request['nonce']);self.assertIn('nonce refused',self.app.messages[-1][0]);self.assertFalse(self.app.root.destroyed)
         self.backend.acknowledge_startup.reset_mock();module.finish_app_update_startup(self.app,self.request['request_path'],self.request['nonce'],failed=True)
         self.backend.acknowledge_startup.assert_not_called();self.backend.failure_message.assert_called_once();self.assertTrue(self.app.messages[-1][1])
+        self.backend.start_cleanup.assert_not_called()
 
     def test_source_checkout_reports_manual_bootstrap_without_browser_or_backend(self):
         with patch.object(module.sys,'frozen',False):self.assertFalse(self.app.open_app_update())

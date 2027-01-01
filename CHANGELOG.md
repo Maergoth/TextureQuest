@@ -4,6 +4,12 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.39 — Clean up completed app updates
+
+- Successful app updates now remove their temporary files and previous app copies after the updated launcher confirms startup and the updater exits.
+- The launcher also checks for completed updates left beside the app by older versions. It skips unfinished updates, recovery files and folders with unexpected contents.
+- Future downloads and staging folders stay inside the portable app folder, separate from your saved data. Graphics, settings and textures are unchanged.
+
 ## 1.13.38 — Smoother launcher animation
 
 - The harbor now plays from a silent 60 FPS video bundled with the launcher. Wind moves Lucan's ponytail and Antonia's hair as the fire and water shift.
