@@ -3,6 +3,7 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from texture_swapper import core
 import texturequest_channel_codec as codec
 import texturequest_channels as channels
 import texturequest_materials as materials
+import texturequest_material_1k as one
 import texturequest_graphics_catalog as catalog
 import texturequest_graphics_vpk as vpk
 from texturequest_latest import version_number
@@ -93,12 +95,16 @@ def write_release(args, folder, scratch):
     channels.validate_index(index, base, choices)
     current = {}
     inherited = {}
+    bulk_parts = source.get('material_chunks', [])
+    bulk_rows, bulk_aliases = [], []
     if source.get('format') == FORMAT:
         need(args.previous_delta is not None, 'The previous sparse release requires its delta index')
         delta = pinned_json(args.previous_delta, source['index']['sha256'], source['index']['bytes'])
         verify_delta(source, index, delta, choices)
         current = {e['recipe']['id']:e for e in delta['overrides']}
         inherited = {p['name']:p for p in [*source['inherited_chunks'],*source['chunks']]}
+        bulk_rows = delta.get('materials', [])
+        bulk_aliases = delta.get('material_aliases', [])
     else:
         need(args.previous_delta is None and 'base' not in source, 'Unexpected predecessor format or delta index')
 
@@ -106,8 +112,22 @@ def write_release(args, folder, scratch):
     by_name = {(r['owner'],r['member']):r for r in recipes.values()}
     extra = {(r['recipe']['owner'],r['recipe']['member']):r['recipe']
              for r in current.values() if r['recipe']['id'] not in recipes}
-    edits = core._json(args.changes.read_bytes())
-    need(isinstance(edits,list) and edits, 'Provide at least one texture change')
+    grouped = getattr(args, 'material_root', None) is not None
+    if grouped:
+        need(not bulk_parts and source['texture_version']=='1.3.4' and
+             version_number(args.minimum_app) >= version_number(one.MIN_APP),
+             'Expected first approved material pass over 1.3.4')
+        need(args.material_staging and args.material_aliases, 'Missing staging directory or material aliases')
+        from regular_materials import stage
+        bulk_parts, bulk_rows, bulk_aliases = stage(args)
+        for part in bulk_parts:
+            name = part['name']
+            need(len(core._member(name)) == 1 and name.endswith('.zip'), 'Invalid part name')
+            os.link(args.material_staging / name, folder / name)
+        edits = []
+    else:
+        edits = core._json(args.changes.read_bytes())
+        need(isinstance(edits,list) and edits, 'Provide at least one texture change')
     old_overrides = copy.deepcopy(current)
     carried_payloads = {o['sha256']:o for o in index['objects']}
     carried_payloads.update({e['recipe']['payload']['sha256']:e['recipe']['payload'] for e in current.values()})
@@ -131,7 +151,7 @@ def write_release(args, folder, scratch):
             carried_payloads.setdefault(obj['sha256'],obj)
     files = []
     prefix = channels.REPOSITORY + '/releases/download/v' + args.version + '/'
-    used = set(inherited) | {p['name'] for p in base['chunks']}
+    used = set(inherited) | {p['name'] for p in [*base['chunks'], *bulk_parts]}
     number = max(int(n.split('-')[1]) for n in used)
     seen = set()
     assembler = codec.LocalAssembler(None,scratch,catalog)
@@ -178,34 +198,41 @@ def write_release(args, folder, scratch):
             carried_payloads[obj['sha256']] = obj
             files.append(chunk)
         current[rid] = dict(previous_object_sha256=original_recipe['object_sha256'] if original_recipe else None,recipe=row)
-    need(current != old_overrides, 'No texture changes to publish')
+    need(grouped or current != old_overrides, 'No texture changes to publish')
     effective = [current[r['id']]['recipe'] if r['id'] in current else r for r in recipes.values()]
     additions = [e['recipe'] for k,e in current.items() if k not in recipes]
     effective.extend(additions)
+    effective.extend(bulk_rows)
     live = {r['payload']['chunk'] for r in effective}
     objects = {r['payload']['sha256']:r['payload'] for r in effective}
     targets = {r['object_sha256']:r['target'] for r in effective}
-    transport = [p for p in [*base['chunks'],*inherited.values(),*files] if p['name'] in live]
+    transport = [p for p in [*base['chunks'],*inherited.values(),*files,*bulk_parts] if p['name'] in live]
     overrides = sorted(current.values(), key=lambda e:(e['recipe']['owner'],e['recipe']['member']))
     delta = dict(schema=DELTA,texture_version=args.version,base_index_sha256=base['index']['sha256'],overrides=overrides)
+    if bulk_parts:
+        delta.update(materials=bulk_rows, material_aliases=bulk_aliases)
     index_path = folder / 'channel-index.json'
     save(index_path,delta)
     new_source = dict(base,format=FORMAT,minimum_app_version=args.minimum_app,texture_version=args.version,base=base,
                       index=dict(pin(index_path),url=prefix+index_path.name),chunks=files,
                       inherited_chunks=[p for p in inherited.values() if p['name'] in live],
-                      named_texture_count=base['named_texture_count']+len(additions),
+                      named_texture_count=base['named_texture_count']+len(additions)+len(bulk_rows)+len(bulk_aliases),
                       selected_groups=len(effective),prepared_groups=len(effective),
                       unique_payload_count=len(objects),generated_payload_bytes=sum(o['bytes'] for o in objects.values()),
                       reconstructed_local_bytes=sum(128+t['mip_bytes']+t['tail_bytes'] for t in targets.values()),
                       compressed_download_bytes=sum(p['bytes'] for p in files),
                       full_download_bytes=sum(p['bytes'] for p in transport))
+    if bulk_parts:
+        new_source.update(material_chunks=bulk_parts, material_download_bytes=sum(p['bytes'] for p in bulk_parts))
     verify_delta(new_source,index,delta,choices)
     source_path = folder / 'channel-source.json'
     save(source_path,new_source)
-    pins = [pin(p) for p in [source_path,index_path,*[folder/c['name'] for c in files]]]
+    created = files + (bulk_parts if grouped else [])
+    pins = [pin(p) for p in [source_path,index_path,*[folder/c['name'] for c in created]]]
+    need(all(all(c[k]==p[k] for k in p) for c,p in zip(created,pins[2:])), 'Transport bytes changed')
     (folder/'SHA256SUMS.txt').write_bytes(''.join(p['sha256']+'  '+p['name']+'\n' for p in pins).encode())
-    return dict(version=args.version, new_texture_files=len(files), inherited_patch_files=len(new_source['inherited_chunks']),
-                current_overrides=len(overrides), new_texture_bytes=new_source['compressed_download_bytes'])
+    return dict(version=args.version, new_texture_files=len(created), inherited_patch_files=len(new_source['inherited_chunks']),
+                current_overrides=len(overrides), new_texture_bytes=sum(c['bytes'] for c in created))
 
 
 def verify_delta(source, base_index, delta, choices):
@@ -225,6 +252,10 @@ def main():
     parser.add_argument('--changes',type=Path,required=True,help='JSON list of approved changed texture identities')
     parser.add_argument('--paks',type=Path,required=True,help='Read-only local original game archives')
     parser.add_argument('--version',required=True)
+    parser.add_argument('--material-root',type=Path,help='Reviewed material pass directory')
+    parser.add_argument('--material-staging',type=Path,help='Private working area on output volume')
+    parser.add_argument('--material-aliases',type=Path,help='Reviewed shared material names')
+    parser.add_argument('--workers',type=int,default=4)
     parser.add_argument('--minimum-app',default=MIN_APP)
     parser.add_argument('--output',type=Path,required=True,help='New directory for the release assets')
     args = parser.parse_args()

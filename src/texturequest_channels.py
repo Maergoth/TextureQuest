@@ -28,6 +28,7 @@ import texturequest_graphics_vpk as vpk
 import texturequest_channel_codec as codec
 import texturequest_channel_delta as delta
 import texturequest_materials as materials
+import texturequest_material_1k as one
 
 _download = partial(download_archive, retry_bad_transport=True)
 
@@ -99,13 +100,17 @@ def validate_index(index, source, choices):
         core._name(row['owner']);core._member(row['member'])
         need(row['id']==sha((row['owner'].lower()+'\0'+row['member']).encode()) and valid_sha(row['object_sha256']), 'Channel recipe identity')
         source_layout=row['source']['layout'];target_layout=row['target']['layout']
-        detail = row.get('profile') in (materials.NORMAL, materials.GLOSS)
-        if detail:
+        bulk = row.get('profile') in one.KINDS
+        detail = bulk or row.get('profile') in (materials.NORMAL, materials.GLOSS)
+        if bulk:
+            one.validate(row)
+        elif detail:
             materials.validate(row)
         for layout in (source_layout,target_layout):
             need(type(layout) is list and len(layout)==5 and all(type(v) is int for v in layout) and
                  0<layout[0]<=4096 and 0<layout[1]<=4096 and 0<layout[2]<=13 and
-                 (layout[3] in codec.PROFILES or (detail and layout[3]==6)) and layout[4]==1,'Unsupported channel geometry')
+                 (layout[3] in codec.PROFILES or (detail and layout[3]==6) or (bulk and layout[3]==7))
+                 and layout[4]==1,'Unsupported channel geometry')
             catalog.mip_levels(tuple(layout))
         if not detail:
             need(source_layout[3:]==target_layout[3:] and row['profile']==codec.PROFILES[target_layout[3]] and

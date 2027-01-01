@@ -4,6 +4,13 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.30 — 1K surface detail, gloss and reflections
+
+- Texture pack 1.3.5 adds 5,978 normal maps, 9,579 gloss maps and 75 reflection maps at 1024 × 1024. These use regular upscaling. Righteousness keeps its previously released 2K surface detail.
+- The updated graphics add-on uses the original detail levels for the in-game comparison toggle. The launcher rebuilds each map from the new detail and your local game data. Checks on the reconstructed files do not confirm in-game appearance.
+- The 62 grouped downloads add 14.95 GB to a complete 1.3.4 installation and can grow the local cache by 87.4 GB. A fresh setup downloads about 32.6 GB and can use about 115.2 GB for textures. The launcher shows the estimated cache size. Leave additional room for temporary files.
+- Close EQ2 and choose **Get app update**. After the launcher restarts, select **Verify / Update textures**, then **Finish upgrade** if prompted.
+
 ## 1.13.29 — Righteousness armor and Grindhoof
 
 - The Mistmoore Vanguard armor used for Righteousness has sharper raised trim and reflections. The new detail maps are 2048 × 2048 for surface direction and 1024 × 1024 for gloss. Items sharing the same surfaces also receive these changes.

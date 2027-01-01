@@ -1,12 +1,33 @@
 #pragma once
 #include "texture_map.hpp"
 #include <cstring>
+#include <string_view>
 
 namespace tq {
+
+inline bool MaterialSize(uint32_t w, uint32_t h, uint32_t mips) {
+    return w==h && w>=8 && w<=512 && std::has_single_bit(w) &&
+           uint32_t(std::bit_width(w))==mips+2;
+}
+
+// Only the launcher's approved rows carry this prefix. Their original mip
+// chain is stored at the end of the target, in the GPU's native representation.
+enum class MaterialKind { None, Normal, Gloss, Reflection };
+inline MaterialKind RegularMaterial(const TextureMap& map, const MapRow& r) {
+    if (!map.Loose || !MaterialSize(r.Width,r.Height,r.Mips) || r.TargetWidth!=1024 ||
+        r.TargetHeight!=1024 || r.TargetMips!=9 || r.StockMember>=map.Strings.size())
+        return MaterialKind::None;
+    const std::string_view name(map.Strings.data()+r.StockMember,map.Strings.size()-r.StockMember);
+    if (r.Family==4 && name.starts_with("@tq1k/normal/")) return MaterialKind::Normal;
+    if (r.Family==4 && name.starts_with("@tq1k/gloss/")) return MaterialKind::Gloss;
+    if (r.Family==7 && name.starts_with("@tq1k/reflection/")) return MaterialKind::Reflection;
+    return MaterialKind::None;
+}
 
 // The map uses expanded BGRA for both uploads. Only the scalar ramp may
 // arrive packed as B4G4R4A4. No generic color texture gets this conversion.
 inline bool IsMaterial(const TextureMap& map, const MapRow& r) {
+    if (RegularMaterial(map,r)!=MaterialKind::None) return true;
     if (!map.Loose || r.Family != 4 || r.Width != r.Height ||
         r.TargetWidth != r.Width*4 || r.TargetHeight != r.Height*4 || r.TargetMips != r.Mips+2)
         return false;
@@ -19,10 +40,10 @@ inline bool IsMaterial(const TextureMap& map, const MapRow& r) {
 }
 
 inline bool GlossKey(const Layout& layout, const Subresource* levels, XXH128_hash_t& key) {
-    if (!(layout == Layout{256,256,7,4}) || !levels) return false;
+    if (layout.Family!=4 || !MaterialSize(layout.Width,layout.Height,layout.Mips) || !levels) return false;
     XXH3_state_t state;
     XXH3_128bits_reset(&state);
-    unsigned char row[256*4];
+    unsigned char row[512*4];
     for (unsigned m=0; m<layout.Mips; ++m) {
         const unsigned side = layout.Width >> m;
         const auto& v = levels[m];

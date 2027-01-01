@@ -246,7 +246,11 @@ bool OnCreateResource(device* dev, resource_desc& desc, subresource_data* initia
     if (!row)
         return false;
     const bool material = tq::IsMaterial(Global->Map,*row);
-    if (packed && !material) return false;
+    if (packed) {
+        const auto kind = tq::RegularMaterial(Global->Map,*row);
+        if (kind != tq::MaterialKind::Gloss &&
+            !(kind==tq::MaterialKind::None && material && row->Width==256)) return false;
+    }
     const unsigned char* pixels = Global->Reader->Read(*row);
     if (!pixels || ChainBytes(family, row->TargetWidth, row->TargetHeight, row->TargetMips) != row->PixelBytes) {
         if (Global->Failed++ == 0)

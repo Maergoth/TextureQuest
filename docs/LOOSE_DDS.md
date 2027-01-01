@@ -1,13 +1,13 @@
 # Channel downloads and the local DDS cache
 
-TextureQuest 1.9.1 downloads channel-source.json, its pinned channel-index.json
-and required channels-*.zip chunks from TextureQuest-Textures. Downloads contain
-only generated/corrected RGB channels plus layout/lookup metadata. No original
+TextureQuest 1.13.30 downloads channel-source.json, the pinned indexes and
+required channels-*.zip chunks from TextureQuest-Textures. Downloads contain
+generated color channels or added material detail and lookup metadata. No original
 alpha planes, original DDS headers/tails, whole DDS or game PAKs are downloaded.
 
 Install graphics hook downloads, reconstructs, builds the map and installs the
 hook automatically. Download / Resume can also prepare the cache separately.
-About 17.7 GB downloads become about 27.8 GB of local reconstructed textures.
+With pack 1.3.5 about 32.6 GB of downloads become up to 115.2 GB of local textures.
 The player's existing EQ2 installation supplies protected original channels.
 
 ## Reconstruction and updates
@@ -16,8 +16,9 @@ The player's existing EQ2 installation supplies protected original channels.
   wraps and target DDS/mip/tail hashes must match. No downloaded-stock fallback.
 - The CPU recipe matches the approved local test: padded float32 Lanczos4,
   explicit per-axis wraps, BOX mips and pinned DirectXTex. No AI model is needed.
-- Four released RGB profiles are admitted. Alpha-only, scalar, joint and signed
-  generations need separate ownership profiles before future publication.
+- Alongside the released RGB profiles, the launcher recognizes the two original
+  Righteousness maps and the approved 1K normal, scalar gloss and signed
+  reflection maps. It rebuilds native levels and control values locally.
 - The 46 explicit new source-alpha references retain prior hashes as history;
   BC1 may requantize generated colour blocks where transparency requires it.
 - Cache files and maps are immutable and verified before reuse. Interrupted

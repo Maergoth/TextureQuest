@@ -1,14 +1,14 @@
 {
-  "revision": "TextureQuest 1.13.29 armor material uploads",
+  "revision": "TextureQuest 1.13.30 regular 1K material uploads",
   "native_release_asset": {
-    "bytes": 483328,
-    "sha256": "66cf12aeb49937fbe800577b664cb6ef122a5d2ac864ddce91f6172737d460b6"
+    "bytes": 483840,
+    "sha256": "d853a0f62995b2004ac7c70d12f8646888d63764e93260aefa1e847557967053"
   },
   "actual_compiled_files": [
     {
       "name": "addon.cpp",
-      "bytes": 52707,
-      "sha256": "0ff51b953c49566b6055fd4cad38165b52266217420f77a195edcc563c8af26e"
+      "bytes": 52890,
+      "sha256": "f34749c39ddd1cac6d52c2d49709a1d29c0bc7c26f80a07e1fb7f06e07da3f68"
     },
     {
       "name": "aio_controller.hpp",
@@ -187,8 +187,8 @@
     },
     {
       "name": "material_upload.hpp",
-      "bytes": 2578,
-      "sha256": "f2e1b2ec0bd12e87fc4d76f31136ec33976f3e5230d1feb98abdfbdd360892bd"
+      "bytes": 3791,
+      "sha256": "db70470140817f07aaa2091e106614c7915a891e1203f5109a44bf19d5788a61"
     },
     {
       "name": "renderer_binding_probe.hpp",
@@ -239,7 +239,7 @@
     "deps/libdeflate/lib/utils.c",
     "deps/libdeflate/lib/x86/cpu_features.c"
   ],
-  "integration_base_commit": "efb051d1c66b5800e2565003b57502f8abb2fadd",
+  "integration_base_commit": "b2a67467dad3ab891d0dad6d9ddbafbde117719c",
   "build": {
     "exit_code": 0,
     "command": {
@@ -247,15 +247,15 @@
       "sha256": "519214e179340a1ff49444a20b6078a50077da14b4c7907542bba1c70d976a7b"
     },
     "log": {
-      "bytes": 70268,
-      "sha256": "88e28e69d02355b1badb28b3f3ed29a270b69f08069da42c9a6d7d5b17d61d04"
+      "bytes": 70234,
+      "sha256": "c749c841a954c8371189e8fe649f1e0404949449fec1a766c4f9cc2cf8727c2e"
     }
   },
   "previous_release": {
-    "revision": "TextureQuest 1.13.23 idle hook overhead",
+    "revision": "TextureQuest 1.13.29 armor material uploads",
     "native_release_asset": {
-      "bytes": 479744,
-      "sha256": "5d446b91694ecb781d00b007603eea9e23a867d26b94a1dd9b5120d9829c07b5"
+      "bytes": 483328,
+      "sha256": "66cf12aeb49937fbe800577b664cb6ef122a5d2ac864ddce91f6172737d460b6"
     }
   },
   "qualification": "MSVC /W4 /WX. Local DDS readback and lookup tests, including 4444 and BGRA. No live game validation.",

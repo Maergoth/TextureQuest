@@ -19,7 +19,7 @@ int main(int argc, char** argv) {
     Require(map.Load(Read(argv[1])), "map rejected");
     int matches = 0;
     for (const auto& r : map.Rows) {
-        if (!tq::IsMaterial(map,r)) continue;
+        if (!tq::IsMaterial(map,r) || tq::RegularMaterial(map,r)!=tq::MaterialKind::None) continue;
         const bool gloss = r.Width == 256;
         const auto content = Read(argv[gloss ? 3 : 2]);
         Require(r.PixelOffset + r.PixelBytes <= content.size(), "material read bounds");
