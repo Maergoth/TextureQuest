@@ -1,26 +1,50 @@
-TextureQuest 1.13.35 — Windows x64
+TextureQuest 1.13.36 — Windows x64
 
-Choose Home > TextureQuest > Advanced > Anti-aliasing in ReShade. Low uses
-None, Medium and High use Spatial, and Max uses Temporal.
+First setup
 
-Texture setup shows the current stage, progress and elapsed time. If a second
-window shows an update already in progress, pause from the original window.
+1. Patch EQ2 Origins and close the game and launcher. If you used Replace PAK
+   mode, restore stock files with the official EQ2 patcher first.
+2. Extract the ZIP outside the game folder. Keep data beside TextureQuest.exe.
+3. Open TextureQuest.exe. Select Choose folder if prompted and pick the folder
+   containing EverQuest2.exe. Choose Graphical Effects / DLSS if desired.
+4. Select Install TextureQuest. When setup finishes, select Play EQ2 or launch
+   EQ2 normally. TextureQuest can stay closed, even after a reboot.
 
 Texture pack 1.3.6 adds custom 2K surface detail, gloss and reflections to Marr.
 Updating from 1.3.5 downloads about 11 MB of new textures.
 A fresh setup downloads about 32.65 GB and uses about 51.25 GB for textures.
 Leave extra room for temporary files. Keep your existing data folder.
-If the 1K maps are already installed, close EQ2 and finish upgrading the
-graphics add-on first. Choose Verify / Update textures to compress saved maps.
 
-PRESS HOME TO SHOW OR HIDE SETTINGS. Choose the TextureQuest tab.
-Show FPS, Frame Gen and Quality Presets are at the top. Individual controls are
-in Advanced; captures, statistics and performance recording are in Debug.
+Updates and repairs
 
-1. If you used Replace PAK mode, restore stock files with EQ2's patcher first.
-2. Close EQ2. Extract outside the game folder; keep data beside the EXE.
-3. Select your game folder, components and Quality Presets, then apply changes.
-4. Launch EQ2 normally, including after reboot. TextureQuest can stay closed.
+Close EQ2 first. The same main button shows Update TextureQuest for launcher,
+graphics or texture updates. The launcher verifies the download, restarts
+when needed and resumes setup. Select Update TextureQuest again if prompted.
+Older versions may show Get app update or Finish upgrade. Keep your data
+folder. Setup reuses verified files and leaves game PAKs unchanged.
+
+Setup shows the current stage, progress and elapsed time. If a second window
+shows an update in progress, pause from the original window. Select Resume
+setup to continue.
+
+Open Settings to choose a maintenance task.
+
+- Choose Check for updates to look for a newer release on GitHub.
+- Choose Verify local files to inspect saved files without changing them.
+- Choose Repair textures for a full scan and repair after an EQ2 patch,
+  or to compress older 1K maps after upgrading.
+- Choose Uninstall TextureQuest… to remove unchanged files that the app added.
+  Saved textures, modified files and third-party ReShade installs stay in place.
+
+Graphics and controls
+
+Choose a Quality preset on the main screen. To save new choices after setup,
+close EQ2 and select Apply changes.
+
+Press Home to show or hide ReShade settings. Choose the TextureQuest tab.
+Show FPS, Frame Gen and Quality Presets are at the top. Advanced includes
+Anti-aliasing. Low uses None, Medium and High use Spatial, and Max uses
+Temporal. Debug includes captures, statistics and performance recording.
 
 Textures are required. Graphical Effects / DLSS includes lighting, shadows,
 ambient occlusion, filtering, optional frame generation and neural rendering on
@@ -56,15 +80,8 @@ light source, with a bounded allowance for extra shadow-map updates. The failed
 still step; this is not a measured FPS improvement. Offscreen history cannot
 discover game-culled sources; unsupported model shaders retain fallback.
 
-Click What's new for the changelog bundled with the installer. Developers can
-read the same history on GitHub:
-https://github.com/Maergoth/TextureQuest/blob/main/CHANGELOG.md
+Select What's new for the changelog bundled with the installer. The same
+history is available at https://github.com/Maergoth/TextureQuest/blob/main/CHANGELOG.md
 
-Get app update verifies, replaces and restarts the app. After it restarts,
-select Verify / Update textures, then Finish upgrade if prompted. The launcher
-reuses verified files and leaves game PAKs unchanged. After a game patch,
-Verify / Update textures checks your originals again.
-
-Close EQ2 before install, update or uninstall. Uninstall removes only unchanged
-owned files. Later user settings and unknown files are preserved. Existing
-compatible ReShade is reused; third-party notices and modified source are included.
+Setup reuses compatible ReShade installations. The package includes third-party
+notices and modified source.

@@ -65,9 +65,9 @@ these effects, smooths surface lighting and increases the moving shadow resoluti
 and uses temporal AA. The tiers preserve brightness, radius, shadow strength and
 softness preferences. Sun softening remembers its magnitude when disabled.
 
-Particle strength 1× equals 0.5× in 1.13.21 (2.5× in the original units). Saved
-brightness migrates without changing its output; zero remains zero. The current
-strength maximum is 51.2×. Object light strength is unchanged.
+Particle light strength defaults to **6×**. Existing settings keep their saved
+brightness, including zero. A strength of 1× equals 0.5× in 1.13.21 (2.5× in
+the original units). The maximum is 51.2×. Object light strength is unchanged.
 
 Since 1.13.25, particle radius has twice the physical reach of 1.13.24 at the same
 slider value. Radius 1× reaches 80 world units instead of 40, with a maximum of

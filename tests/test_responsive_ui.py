@@ -29,6 +29,8 @@ class ResponsiveUI(unittest.TestCase):
             self.app = TextureQuestApp(self.root, self.temp.name, startup_check=False)
 
     def tearDown(self):
+        # Cancel the banner's timer on the Tk widget that owns its callback.
+        self.app.banner.cancel(None)
         for callback in self.root.tk.call("after", "info"):
             self.root.after_cancel(callback)
         self.root.destroy()
@@ -53,7 +55,7 @@ class ResponsiveUI(unittest.TestCase):
             "update_available": True, "local_newer": False,
             "release_url": "https://github.com/Maergoth/TextureQuest/releases/tag/v9.0.0"}}
         self.app.refresh_controls()
-        status = "Verifying C:/EverQuest II/paks/" + "long_archive_name_" * 12 + ".vpk; please wait for verification."
+        status = "Verifying C:/EverQuest II/paks/" + "long_archive_name_" * 12 + ".dds"
         self.app.events.put(("overall-progress", status,
                              14_000_000_000, 28_000_000_000, 155, 310))
         self.app.poll()
@@ -64,12 +66,13 @@ class ResponsiveUI(unittest.TestCase):
                 self.root.geometry(f"{width}x{height}")
                 self.root.update()
                 self.assertEqual((self.root.winfo_width(), self.root.winfo_height()), (width, height))
-                for widget in (self.app.game_entry, self.app.download_button, self.app.install_button,
-                               self.app.launch_button, self.app.menu_button, self.app.installer_update_button,
+                self.assertEqual(self.app.install_button.cget('state'), 'disabled')
+                for widget in (self.app.game_entry, self.app.browse_button, self.app.install_button,
+                               self.app.menu_button, self.app.shortcut_button, self.app.install_label,
                                self.app.progress, self.app.overall_label, self.app.message, self.app.pause_button):
                     self.assert_inside_window(widget)
                 self.assertEqual(float(self.app.progress.cget("value")), 50)
-                self.assertIn("155/310 PAKs", self.app.overall_label.cget("text"))
+                self.assertIn("155/310 DDS files", self.app.overall_label.cget("text"))
                 self.assertEqual(self.app.message.get("1.0", "end-1c"), status)
 
     def test_long_errors_are_read_only_and_scroll_without_moving_controls(self):
@@ -82,7 +85,8 @@ class ResponsiveUI(unittest.TestCase):
         error = "\n".join(f"Archive {n}: failed verification; retry the download." for n in range(30))
         self.app.set_message(error, error=True)
         self.root.update()
-        self.assert_inside_window(self.app.progress)
+        self.assertFalse(self.app.progress_panel.winfo_ismapped())
+        self.assert_inside_window(self.app.install_label)
         self.assert_inside_window(self.app.message)
         self.assertEqual(self.app.message.get("1.0", "end-1c"), error)
         self.assertEqual(self.app.message.cget("state"), "disabled")
@@ -90,12 +94,12 @@ class ResponsiveUI(unittest.TestCase):
         self.app.message.insert("1.0", "not editable")
         self.assertEqual(self.app.message.get("1.0", "end-1c"), error)
         controls_position = tuple((widget.winfo_rootx(), widget.winfo_rooty()) for widget in
-                                  (self.app.game_entry, self.app.install_button, self.app.launch_button))
+                                  (self.app.game_entry, self.app.install_button, self.app.menu_button))
         self.app.message.event_generate("<MouseWheel>", delta=-120)
         self.root.update()
         self.assertGreater(self.app.message.yview()[0], 0)
         self.assertEqual(tuple((widget.winfo_rootx(), widget.winfo_rooty()) for widget in
-                               (self.app.game_entry, self.app.install_button, self.app.launch_button)),
+                               (self.app.game_entry, self.app.install_button, self.app.menu_button)),
                          controls_position)
 
     def test_success_notice_is_exact_once_and_on_polling_thread(self):
@@ -121,10 +125,11 @@ class ResponsiveUI(unittest.TestCase):
             ("error", "update", Paused("fixture pause")),
             ("done", "verify", ({}, None)),
             ("done", "recover", ({}, None)),
-            ("done", "prepare", ({"id": "fixture"}, {}, {"missing": []})),
-            ("done", "update", (self.app.release, {"id": "fixture"}, {}, {"missing": []})),
+            ("done", "prepare", ({"id": "fixture", "texture_version": "1.3.0", "named_textures": 1}, {}, {"missing": []})),
+            ("done", "update", (self.app.release, {"id": "fixture", "texture_version": "1.3.0", "named_textures": 1}, {}, {"missing": []})),
         ]
-        with patch.object(self.app, "show_install_success") as notice:
+        with patch.object(self.app, "show_install_success") as notice, \
+             patch.object(self.app.dds_store, 'object_rows', return_value=[]):
             for event in events:
                 with self.subTest(event=event[:2]):
                     self.app.events.put(event)

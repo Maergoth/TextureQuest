@@ -1816,7 +1816,7 @@ static bool IsNearWindows(const XMFLOAT3 &position)
 }
 
 // Records only moving geometry, without treating a directional light as a point position.
-static void RememberMoving(const Geometry &geometry, const XMFLOAT4 (&rows)[ROW_COUNT])
+static void RememberMoving(const Geometry &geometry, const XMFLOAT4 *rows)
 {
     if (MovingShadows && (geometry.Dynamic || MovingMeshes.contains(geometry.Key)) && MovingCasters.size() < MAX_MOVING
         && MovingThisFrame.insert(HashCaster(geometry.Key, std::llround(rows[4].w * 8.0), std::llround(rows[5].w * 8.0),
@@ -2702,10 +2702,8 @@ static void ReadFrame(Frame &frame)
         if (caster.FramesSeen >= CONFIRM_FRAMES && light.CasterKeys.insert(casterKey).second)
             ++light.Version;
     }
-    frame.Rows.clear();
-    frame.Records.clear();
-    frame.Lamp.clear();
-    frame.BaseRecords = 0;
+    // Keep these rows until DrawMovingMaps knows which particle lights
+    // actually received a slot. EndFrame clears them even without context1.
 }
 
 // drops an object from the cache and from every light holding it
@@ -3518,7 +3516,7 @@ static std::vector<uint64_t> FindWindowCasters(const Window &window)
 
 // drops the windows the game has not drawn for WINDOW_LIFETIME frames, and draws the maps of those drawn lately that
 // are new, due a refresh, or have a moving mesh in their beam this frame or had one last time
-static void DrawWindowMaps(ID3D11DeviceContext1 *ctx)
+static void DrawWindowMaps(ID3D11DeviceContext1 *ctx, size_t regularCount)
 {
     std::erase_if(Windows, [](const Window &window) { return window.LastDrawn + WINDOW_LIFETIME < FrameNumber; });
     ComPtr<ID3DDeviceContextState> previous;
@@ -3532,7 +3530,7 @@ static void DrawWindowMaps(ID3D11DeviceContext1 *ctx)
         for (const MovingCaster &caster : MovingCasters)
         {
             const float *world = &MovingWorlds[caster.Index * 12];
-            if (MovingShadows && !SeeThroughMeshes.contains(caster.Mesh.Key)
+            if (caster.Index < regularCount && MovingShadows && !SeeThroughMeshes.contains(caster.Mesh.Key)
                 && IsNearBeam(window, { world[3] - CurrentOffset.x, world[7] - CurrentOffset.y, world[11] - CurrentOffset.z }))
                 moving.push_back(&caster);
         }
@@ -3685,6 +3683,63 @@ static void DrawInstancedMoving(ID3D11DeviceContext1 *ctx, const std::vector<std
 
 #include "particle_moving_shadows.hpp"
 
+// Collect only after native lights, windows and retained meshes have had
+// their usual priority. EQ2 may draw a character only in the base pass when
+// its only nearby light is an effect we discovered ourselves.
+static void AppendParticleMovers(const Frame &frame)
+{
+    if (!particle_moving::Requested || !MovingShadows || !CameraFound ||
+        !frame.BaseRecords || MovingCasters.size() >= MAX_MOVING)
+        return;
+    struct Source { XMFLOAT3 position; float rangeSquared; };
+    std::vector<Source> sources;
+    for (int slot = 0; slot < MAX_LIGHTS; ++slot)
+    {
+        if (!SlotActive[slot]) continue;
+        const auto found = Lights.find(SlotLights[slot]);
+        if (found == Lights.end()) continue;
+        const Light &light = found->second;
+        if (!light.Particle || !light.GlowShown || !light.BuiltFrame || light.LastSeen != FrameNumber)
+            continue;
+        const float range = light.Radius + MESH_RADIUS;
+        sources.push_back({light.BuiltPosition, range * range});
+    }
+    if (sources.empty()) return;
+
+    // Only positions from the same validated camera and frame are eligible.
+    // The ordinary casters are already registered, so RememberMoving can
+    // deduplicate against them before using the remaining world buffer.
+    std::vector<std::pair<float, size_t>> candidates;
+    for (size_t i = 0; i < frame.Records.size(); ++i)
+    {
+        const Geometry &mesh = frame.Records[i];
+        if (frame.Lamp[i] || (!mesh.Dynamic && !MovingMeshes.contains(mesh.Key)) ||
+            SeeThroughMeshes.contains(mesh.Key)) continue;
+        const XMFLOAT4 *rows = frame.Rows.data() + i * ROW_COUNT;
+        const float *world = &rows[4].x;
+        if (!std::all_of(world, world + 12, [](float v) { return std::isfinite(v); }) ||
+            (world[0] == 0 && world[1] == 0 && world[2] == 0)) continue;
+        const XMFLOAT3 p = {world[3] - CurrentOffset.x, world[7] - CurrentOffset.y, world[11] - CurrentOffset.z};
+        float nearest = FLT_MAX;
+        for (const auto &source : sources)
+        {
+            const float dx = p.x - source.position.x, dy = p.y - source.position.y, dz = p.z - source.position.z;
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < source.rangeSquared) nearest = std::min(nearest, d2);
+        }
+        if (nearest != FLT_MAX) candidates.emplace_back(nearest, i);
+    }
+    if (candidates.size() > MAX_MOVING - MovingCasters.size())
+        std::sort(candidates.begin(), candidates.end());
+    for (const auto &candidate : candidates)
+    {
+        if (MovingCasters.size() >= MAX_MOVING) break;
+        const size_t i = candidate.second;
+        RememberMoving(frame.Records[i], frame.Rows.data() + i * ROW_COUNT);
+    }
+}
+
+
 static void DrawMovingMaps(ID3D11DeviceContext1 *ctx)
 {
     const CpuScope scope(MovingMapCpu);
@@ -3693,13 +3748,15 @@ static void DrawMovingMaps(ID3D11DeviceContext1 *ctx)
         MovingCasters.clear();
     else if (MovingShadows)
         HoldMovingMeshes();
+    const size_t regularCount = MovingCasters.size();
+    AppendParticleMovers(CurrentFrame);
     if (!MovingCasters.empty())
     {
         const D3D11_BOX box = { 0, 0, 0, static_cast<UINT>(MovingWorlds.size() * sizeof(float)), 1, 1 };
         ctx->UpdateSubresource(MovingWorldBuffer.Get(), 0, &box, MovingWorlds.data(), 0, 0);
     }
     if (!Windows.empty())
-        DrawWindowMaps(ctx);
+        DrawWindowMaps(ctx, regularCount);
 
     // for each moving mesh in world positions, by index, its entry, or nullptr while it has none; a mesh whose bounds
     // are not read goes in every map. Empty for a mesh found by its origin
@@ -3726,7 +3783,8 @@ static void DrawMovingMaps(ID3D11DeviceContext1 *ctx)
         if (SlotActive[slot] && light != Lights.end())
             for (const MovingCaster &caster : MovingCasters)
             {
-                if(SeeThroughMeshes.contains(caster.Mesh.Key))continue;
+                if (caster.Index >= regularCount && !light->second.Particle) continue;
+                if (SeeThroughMeshes.contains(caster.Mesh.Key)) continue;
                 const XMFLOAT3 &lightPosition = light->second.BuiltPosition;
                 if (const std::optional<const WorldMesh *> &entry = worldMeshes[caster.Index])
                 {
@@ -3830,7 +3888,12 @@ static void DrawMovingMaps(ID3D11DeviceContext1 *ctx)
         DrawInstancedMoving(ctx, faces, faceRows);
     }
     particle_moving::Draw(ctx,worldMeshes);
-    if (DrawAdditionalMoving) DrawAdditionalMoving(ctx);
+    if (DrawAdditionalMoving)
+    {
+        MovingCasters.resize(regularCount);
+        MovingWorlds.resize(regularCount * 12);
+        DrawAdditionalMoving(ctx);
+    }
     MovingCasters.clear();
     MovingWorlds.clear();
     MovingThisFrame.clear();
@@ -4011,6 +4074,10 @@ static void EndFrame(ID3D11Device *dev, ID3D11DeviceContext *ctx)
         DrawMovingMaps(ctx1.Get());
         StopTimer(ctx, MapTimer);
     }
+    CurrentFrame.Rows.clear();
+    CurrentFrame.Records.clear();
+    CurrentFrame.Lamp.clear();
+    CurrentFrame.BaseRecords = 0;
     // a lamp with no map takes its own shadow radius as soon as its reach is read, so objects added to it later are
     // those its light reaches; it keeps FallbackRadius, and gathers all its objects again once it has a slot
     for (auto &[key, light] : Lights)

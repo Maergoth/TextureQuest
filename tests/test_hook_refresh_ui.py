@@ -29,6 +29,8 @@ class HookRefreshUI(GraphicsOnlyUI):
         self.ui.prepared = prepared; self.ui.release_checked = True
         self.ui.refresh_controls()
         self.assertTrue(self.ui.upgrade_pending())
+        self.assertEqual(self.ui.primary_action.key, 'upgrade')
+        self.assertEqual(self.ui.install_button.cget('text'), 'Update TextureQuest')
         requests.clear()
         prepare = self.ui.dds_store.prepare
         # Reuse binds the complete choices identity. This invented cache must
@@ -41,7 +43,7 @@ class HookRefreshUI(GraphicsOnlyUI):
              patch.object(self.ui.dds_store, 'prepare', side_effect=lambda *a, **kw: prepare(*a, **kw, opener=opener)), \
              patch.object(self.ui, 'begin', side_effect=lambda kind,message,action: action()), \
              patch.object(self.manager, 'install', wraps=self.manager.install) as install:
-            self.assertTrue(self.ui.manage_graphics())
+            self.assertTrue(self.ui.run_primary())
         install.assert_called_once()
         self.assertEqual(self.manager._record(game)['app_version'], app.APP_VERSION)
         self.assertNotEqual(self.manager._record(game)['id'], old['id'])
@@ -49,6 +51,9 @@ class HookRefreshUI(GraphicsOnlyUI):
         self.assertEqual((game/'paks/test.vpk').read_bytes(), pak)
         self.assertIn(b'TutorialProgress=4', config.read_bytes())
         self.assertFalse(self.ui.upgrade_pending())
+        self.ui.refresh_controls()
+        self.assertEqual(self.ui.primary_action.key, 'play')
+        self.assertEqual(self.ui.install_button.cget('text'), 'Play EQ2')
         self.assertEqual(requests, [])
 
     def test_no_extra_reinstall_action_is_added(self):

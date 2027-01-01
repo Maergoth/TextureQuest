@@ -42,6 +42,7 @@ class GraphicsOnlyUI(Fixture):
         loader.cache_in_use.return_value = False
         self.stack.enter_context(patch.object(app, 'LoaderManager', return_value=loader))
         self.stack.enter_context(patch.object(proxy, 'ensure_closed'))
+        self.stack.enter_context(patch.object(self.manager, '_games_open', return_value=0))
         self.stack.enter_context(patch('texturequest_upgrade.ensure_closed'))
         self.ui = app.TextureQuestApp(self.tk, self.state, self.game, startup_check=False)
         self.addCleanup(self.close_window)
@@ -79,13 +80,15 @@ class GraphicsOnlyUI(Fixture):
     def test_only_graphics_option_and_no_pak_install_handler(self):
         self.assertEqual([r[1] for r in app.INSTALL_MODE_INFO], ['graphics'])
         self.assertEqual(self.ui.install_mode.get(), 'graphics')
-        self.assertEqual([w.cget('text') for w in self.ui.mode_controls], ['Graphics hook'])
+        self.assertFalse(hasattr(self.ui, 'mode_controls'))
+        self.assertEqual(self.ui.primary_action.key, 'install')
+        self.assertEqual(self.ui.install_button.cget('text'), 'Install TextureQuest')
         with patch.object(self.ui, 'manage_graphics', return_value='graphics') as run:
             self.assertEqual(self.ui.install(), 'graphics')
             self.assertEqual(self.ui.install_selected(), 'graphics')
         self.assertEqual(run.call_count, 2)
 
-    def test_old_hook_shows_finish_upgrade_and_one_click_replaces_it(self):
+    def test_legacy_proxy_requires_explicit_removal_before_setup(self):
         from test_channels import fixture
         game, source, index, examples, choices, opener, requests = fixture(self.root/'upgrade-input')
         self.ui.game.set(str(game))
@@ -98,12 +101,31 @@ class GraphicsOnlyUI(Fixture):
         doc['record_sha256'] = core._digest(doc)
         core._save(self.manager._proxy_170_path(game), doc)
         self.ui.refresh_controls()
-        self.assertEqual(self.ui.install_button.cget('text'), 'Finish upgrade')
+        self.assertEqual(self.ui.primary_action.key, 'upgrade')
+        self.assertEqual(self.ui.install_button.cget('text'), 'Update TextureQuest')
         real_prepare = self.ui.dds_store.prepare
         with patch.object(app, 'fetch_dds_source', return_value=source), \
              patch.object(self.ui.dds_store, 'prepare', side_effect=lambda *a, **kw: real_prepare(*a, **kw, opener=opener)), \
              patch.object(self.ui, 'begin', side_effect=lambda kind, message, action: action()):
-            self.assertTrue(self.ui.manage_graphics())
+            # The 1.7 proxy owns the download cache, even with no clients.
+            # A generic update must never remove it implicitly.
+            self.assertTrue(self.manager.legacy_in_use())
+            with self.assertRaisesRegex(ValueError, 'hook was kept'):
+                self.ui.run_primary()
+            self.assertEqual((game/'d3d11.dll').read_bytes(), b'old owned proxy')
+            self.assertEqual(requests, [])
+            remove = self.ui.menu_actions['remove']
+            self.assertEqual(self.ui.menu.entrycget(remove, 'state'), 'normal')
+            with patch.object(app.messagebox, 'askyesno', return_value=False):
+                self.ui.menu.invoke(remove)
+            self.assertTrue(self.manager.legacy_in_use())
+            with patch.object(app.messagebox, 'askyesno', return_value=True) as confirm:
+                self.ui.menu.invoke(remove)
+                confirm.assert_called_once()
+            self.assertFalse(self.manager.legacy_in_use())
+            self.ui.refresh_controls()
+            self.assertEqual(self.ui.primary_action.key, 'install')
+            self.assertTrue(self.ui.run_primary())
         self.assertFalse((game/'d3d11.dll').exists())
         self.assertTrue(self.manager.status(game)['installed'])
         self.assertFalse(self.ui.upgrade.needed(game))

@@ -3552,8 +3552,8 @@ static void LoadSettings()
     reshade::get_config_value(nullptr, CONFIG_SECTION, "EmissiveLightStrength", glowStrength);
     glow::Strength = glowStrength;
 
-    // Current units use old 5x as new 1x. Saved gains retain their brightness;
-    // fresh profiles use new 1x independently of the object-emission setting.
+    // Use the particle default only if no strength is saved in any unit system.
+    // The object-emission setting remains independent.
     particle_emission::Strength = particle_strength_settings::Load(
         [](const char *key, auto &value) { return reshade::get_config_value(nullptr, CONFIG_SECTION, key, value); },
         [](const char *key, auto value) { reshade::set_config_value(nullptr, CONFIG_SECTION, key, value); });

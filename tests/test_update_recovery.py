@@ -119,7 +119,7 @@ class SetupOrder(unittest.TestCase):
         self.graphics.status.side_effect=lambda game:dict(installed=self.installed,installed_newer_app=False)
         self.migration.needed.return_value=True;self.migration.snapshot.return_value={'graphics':{'id':'old'}}
         self.store.prepare.side_effect=lambda *a,**kw:self.mark('prepare',self.prepared)
-        self.store.verify.side_effect=lambda *a,**kw:self.mark('FULLverify',a[0])
+        self.store.verify_for_install.side_effect=lambda *a,**kw:self.mark('verify_for_install',a[0])
         self.migration.before.side_effect=self.retire
         self.graphics.activate_prepared.side_effect=lambda *a,**kw:self.mark('activate')
         self.graphics.install.side_effect=lambda *a,**kw:self.mark('install')
@@ -137,8 +137,8 @@ class SetupOrder(unittest.TestCase):
         self.assertEqual(self.marker.read_bytes(),b'working')
 
     def test_full_preparation_precedes_retirement_install_and_cleanup(self):
-        self.run_setup();self.assertEqual(self.order,['fetch','prepare','FULLverify','retire','install','cleanup'])
-        self.store.verify.assert_called_once_with(self.prepared,full=True)
+        self.run_setup();self.assertEqual(self.order,['fetch','prepare','verify_for_install','retire','install','cleanup'])
+        self.store.verify_for_install.assert_called_once_with(self.prepared)
         self.assertEqual(self.migration.before.call_args.kwargs['snapshot'],{'graphics':{'id':'old'}})
 
     def test_failed_preparation_preserves_working_hook(self):
@@ -146,8 +146,8 @@ class SetupOrder(unittest.TestCase):
         with self.assertRaises(OSError):self.run_setup()
         self.kept()
 
-    def test_failed_full_verification_preserves_working_hook(self):
-        self.store.verify.side_effect=ValueError('invented checksum failure')
+    def test_failed_install_verification_preserves_working_hook(self):
+        self.store.verify_for_install.side_effect=ValueError('invented checksum failure')
         with self.assertRaisesRegex(ValueError,'checksum'):self.run_setup()
         self.kept()
 
@@ -169,10 +169,10 @@ class SetupOrder(unittest.TestCase):
 
     def test_real_in_use_guard_is_not_bypassed(self):
         with self.assertRaisesRegex(ValueError,'Close EQ2'):self.run_setup(in_use=lambda:True)
-        self.store.verify.assert_not_called();self.kept()
+        self.store.verify_for_install.assert_not_called();self.kept()
 
-    def test_cancel_during_full_verify_stops_before_retirement(self):
-        self.store.verify.side_effect=lambda *a,**kw:setattr(self,'paused',True)
+    def test_cancel_during_install_verify_stops_before_retirement(self):
+        self.store.verify_for_install.side_effect=lambda *a,**kw:setattr(self,'paused',True)
         with self.assertRaises(Paused):self.run_setup()
         self.kept()
 
@@ -187,6 +187,11 @@ class SetupOrder(unittest.TestCase):
 
 
 class ReceiptCAS(Fixture):
+    def setUp(self):
+        super().setUp()
+        # These receipts belong only to the synthetic fixture game.
+        self.enterContext(patch('texturequest_game_settings.ensure_closed'))
+
     def test_installed_modern_addon_without_game_is_not_a_download_lock(self):
         self.install()
         self.assertTrue(self.manager.cache_in_use())
@@ -264,7 +269,7 @@ class PassiveAndAppOrder(unittest.TestCase):
         self.ui._download_latest=MagicMock();self.ui.verify_installation=MagicMock();self.ui.upgrade=MagicMock()
         self.ui.busy='check';self.ui.events.put(('done','check',self.version_result(True)));self.ui.poll()
         self.ui._download_latest.assert_not_called();self.ui.verify_installation.assert_not_called()
-        self.assertIn('Get app update first',self.ui.messages[-1][0])
+        self.assertIn('Update TextureQuest',self.ui.messages[-1][0])
 
     def test_passive_equal_version_check_never_starts_migration(self):
         self.ui._download_latest=MagicMock();self.ui.upgrade=MagicMock();self.ui.busy='check'
@@ -273,7 +278,7 @@ class PassiveAndAppOrder(unittest.TestCase):
     def test_explicit_texture_setup_defers_to_available_app(self):
         self.ui.begin=MagicMock()
         self.assertFalse(self.ui._download_latest(auto_install=True,upgrading=True));self.ui.begin.assert_not_called()
-        self.assertIn('Get app update',self.ui.messages[-1][0])
+        self.assertIn('Update TextureQuest first',self.ui.messages[-1][0])
 
     def legacy_update(self,stage_failure=False):
         order=[];self.ui.graphics_manager=MagicMock();self.ui.loader_manager=MagicMock()
@@ -315,7 +320,7 @@ class PassiveAndAppOrder(unittest.TestCase):
         with patch.object(app.threading,'Thread') as thread:
             self.ui.begin('update','Preparing replacement textures',lambda:None)
         thread.return_value.start.assert_called_once()
-        self.assertIn('Texture setup: preparing',self.ui.overall_label.cget('text'))
+        self.assertIn('Checking for other texture operations',self.ui.overall_label.cget('text'))
         self.ui.events.put(('overall-progress','Checking the texture release',0,0,0,0));self.ui.poll()
         self.assertIn('Checking the texture release',self.ui.overall_label.cget('text'))
         self.ui.events.put(('overall-progress','Verifying replacement textures',0,0,0,0));self.ui.poll()

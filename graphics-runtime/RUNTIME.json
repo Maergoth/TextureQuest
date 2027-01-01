@@ -335,8 +335,8 @@
     "files": [
       {
         "name": "renderer/EQ2Graphics.addon64",
-        "bytes": 1341952,
-        "sha256": "35335115efc71c922b1aae8b1dca6357021ee4d4bf7ec52c19c90a9db77b8c4a"
+        "bytes": 1349120,
+        "sha256": "ada626c6c1786ca3d980b16db8a53dc6c21a95f46b56c98c72c49de53de36039"
       }
     ]
   }

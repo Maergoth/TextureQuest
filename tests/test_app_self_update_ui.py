@@ -17,7 +17,7 @@ class Widget:
     def grid_remove(self):self.visible=False
     def start(self,*args):pass
     def stop(self):pass
-    def entryconfigure(self,*args,**kwargs):pass
+    def entryconfigure(self,index,**kwargs):self.values[index]=kwargs
 
 class Root:
     def __init__(self):self.destroyed=False;self.idle=[];self.timers=[];self.visible=True;self.order=[]
@@ -39,7 +39,7 @@ def fake_app(folder):
     app.game=types.SimpleNamespace(get=lambda:'')
     # Current graphics-only controls use these fields even while an app-only
     # worker is active. Keep normal refresh_controls/cache guards under test.
-    app.mode_controls=[Widget()];app.install_mode=types.SimpleNamespace(get=lambda:'graphics')
+    app.install_mode=types.SimpleNamespace(get=lambda:'graphics')
     app.component_controls={'textures':Widget(),'effects':Widget()}
     app.component_graphics=types.SimpleNamespace(get=lambda:False)
     app.component_error=''
@@ -48,7 +48,8 @@ def fake_app(folder):
     app.quality_dropdown=Widget();app.quality_note=Widget()
     app.shortcut={'vk':106,'modifiers':0};app.dds_source=None;app.initial_pack=None
     app.loader_error='';app.loader_status_unknown=False;app.cache_guard=None
-    app.legacy_uninstall_index=0;app.post_update_setup=False
+    app.menu_actions={name:index for index,name in enumerate(('check','play','verify','keys','legacy','remove','repair'))}
+    app.paused_setup=app.status_override=app.post_update_setup=False;app.primary_action=None
     app.graphics_manager=MagicMock()
     app.graphics_manager.status.return_value=dict(installed=False,running=False,active_sessions=0,
         available=True,message='Invented available graphics runtime',shortcut=app.shortcut)
@@ -59,10 +60,16 @@ def fake_app(folder):
     app.loader_manager.cache_in_use.return_value=False
     app.upgrade=MagicMock();app.upgrade.needed.return_value=False
     app.dds_store=MagicMock();app.dds_store.summary.return_value=None
-    for name in ('game_entry','menu_button','install_button','launch_button','version_label','app_update_label','pack_update_label','installer_update_button','pack_versions_label','pack_description','download_label','download_button','install_label','menu','progress','overall_label','pause_button','shortcut_button'):
+    for name in ('game_entry','menu_button','install_button','version_label','graphics_settings_note','progress_panel',
+                 'pack_versions_label','pack_description','download_label','install_label','menu','progress',
+                 'overall_label','pause_button','shortcut_button'):
         setattr(app,name,Widget())
-    app.controls=[app.install_button,app.launch_button,app.download_button,app.installer_update_button]
-    app.messages=[];app.set_message=lambda text,error=False:app.messages.append((text,error))
+    app.controls=[app.install_button]
+    app.messages=[]
+    def record_message(text,error=False):
+        app.status_override=True
+        app.messages.append((text,error))
+    app.set_message=record_message
     return app
 
 class AppSelfUpdateUI(unittest.TestCase):
@@ -90,7 +97,8 @@ class AppSelfUpdateUI(unittest.TestCase):
 
     def test_one_click_runs_in_background_and_closes_only_after_matching_helper_ready(self):
         sentinel=self.app.state_dir/'saved-textures.marker';sentinel.write_bytes(b'keep')
-        self.assertTrue(self.app.open_app_update());self.assertEqual(self.app.busy,'app-update');self.assertEqual(self.app.installer_update_button.cget('state'),'disabled')
+        self.app.refresh_controls()
+        self.assertTrue(self.app.run_primary());self.assertEqual(self.app.busy,'app-update');self.assertEqual(self.app.install_button.cget('state'),'disabled')
         self.backend.stage_update.assert_not_called();self.assertFalse(self.app.root.destroyed)
         self.work[0]();self.backend.stage_update.assert_called_once();self.backend.launch_updater.assert_called_once_with(self.request)
         kwargs=self.backend.stage_update.call_args.kwargs
@@ -114,9 +122,13 @@ class AppSelfUpdateUI(unittest.TestCase):
     def test_busy_update_button_and_other_controls_refuse_concurrent_operations(self):
         for busy in ('download','update','install','verify','app-update'):
             self.app.busy=busy;self.app.refresh_controls()
-            self.assertEqual(self.app.installer_update_button.cget('state'),'disabled');self.assertFalse(self.app.open_app_update())
-            self.assertEqual(self.app.download_button.cget('state'),'disabled');self.assertEqual(self.app.launch_button.cget('state'),'disabled')
-        self.backend.stage_update.assert_not_called();self.app.busy=None;self.app.refresh_controls();self.assertEqual(self.app.installer_update_button.cget('state'),'normal')
+            self.assertEqual(self.app.install_button.cget('state'),'disabled');self.assertFalse(self.app.open_app_update())
+            self.assertEqual(self.app.primary_action.key,'')
+            for key in ('check','verify','repair','play','remove'):
+                self.assertEqual(self.app.menu.values[self.app.menu_actions[key]]['state'],'disabled')
+        self.backend.stage_update.assert_not_called();self.app.busy=None;self.app.refresh_controls();self.assertEqual(self.app.install_button.cget('state'),'normal')
+        self.assertEqual(self.app.primary_action.key,'app')
+        self.assertEqual(self.app.install_button.cget('text'),'Update TextureQuest')
 
     def test_app_progress_does_not_overwrite_texture_progress_or_close(self):
         self.app.busy='app-update';self.app.download_label.configure(text='Saved texture files verified')

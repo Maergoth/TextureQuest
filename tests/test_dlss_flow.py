@@ -67,14 +67,18 @@ class DLSSFlow(unittest.TestCase):
 
     def test_umbrella_available_for_either_bundle_or_saved_missing_choice(self):
         ui = self.ui
-        ui.controls, ui.mode_controls = [], []
-        for name in ('game_entry', 'shortcut_button', 'install_button', 'menu', 'launch_button', 'version_label',
-                     'app_update_label', 'installer_update_button', 'pack_description', 'pack_update_label',
-                     'pack_versions_label', 'download_button', 'download_label', 'install_label'):
+        ui.controls = []
+        ui.paused_setup = ui.status_override = False
+        ui.primary_action = None
+        for name in ('game_entry', 'shortcut_button', 'install_button', 'menu', 'version_label',
+                     'graphics_settings_note', 'progress_panel', 'pack_description',
+                     'pack_versions_label', 'download_label', 'install_label'):
             setattr(ui, name, Mock())
         ui.component_controls = {key: Mock() for key in ('textures', 'effects')}
-        ui.button_state = Mock(); ui.legacy_uninstall_index = 1
+        ui.button_state = Mock()
+        ui.menu_actions = {key: idx for idx, key in enumerate(('check', 'play', 'verify', 'keys', 'legacy', 'remove', 'repair'))}
         ui.app_version, ui.update_check, ui.dds_source, ui.release = '1.10.3', {}, {}, {}
+        ui.prepared = {'texture_version': '1.3.0', 'named_textures': 1}
         self.status['effects_available'] = False
         with patch.object(app, 'game_executable', return_value=self.game / 'EverQuest2.exe'):
             for available, busy, error, unknown, expected in ((True, None, '', False, 'normal'), (False, None, '', False, 'disabled'),
@@ -137,7 +141,7 @@ class DLSSFlow(unittest.TestCase):
                 self.ui.dds_store.verify.assert_called_with(self.ui.prepared, full=True)
 
     def test_automatic_upgrade_reconciles_legacy_flags_with_selected_group(self):
-        self.ui.update_check = {}; self.ui.release = {}
+        self.ui.update_check = {}; self.ui.release = {}; self.ui.events = Mock()
         self.ui.downloads_in_use = Mock(); self.ui.report_overall = Mock()
         self.ui.pause = types.SimpleNamespace(is_set=lambda: False)
         choices = self.root / 'choices.json'; choices.write_text('{}')

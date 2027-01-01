@@ -4,6 +4,12 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.36 — Launcher and particle shadows
+
+- One main button shows the next step, from installation and updates to playing EQ2. Verification, repair and confirmed removal are in Settings.
+- The launcher features new harbor artwork. It keeps your game folder, quality settings, texture downloads and progress display.
+- Characters lit by particles can cast shadows even where EQ2 draws no lamp pass. Particle light strength now starts at 6× on new profiles. Existing choices are preserved.
+
 ## 1.13.35 — Faster particle shadows and texture loading
 
 - Clear moving shadows for groups of particle lights together. Small groups keep the original path. Light limits, shadow resolution and filtering are unchanged.

@@ -21,6 +21,7 @@ SRC = ROOT / "src"
 BUILD = ROOT / "build"
 DEST = ROOT / "dist"
 NAME = "TextureQuest"
+BANNER = Path("assets/texturequest-banner.png")
 sys.path.insert(0, str(SRC))
 from texturequest_version import APP_VERSION
 VERSION = APP_VERSION
@@ -63,6 +64,16 @@ def stage_changelog(source, destination, app_version):
     validate_changelog(raw, app_version)
     destination.write_bytes(raw)
     return hashlib.sha256(raw).hexdigest()
+
+
+def stage_banner(stage, source_hashes):
+    """Keep the launcher's relative asset path in both source and frozen builds."""
+    source = SRC / BANNER
+    target = stage / BANNER
+    source_hashes[source.relative_to(ROOT).as_posix()] = sha(source)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+    return str(target) + ":" + BANNER.parent.as_posix()
 
 
 def graphics_runtime_pins(manager, graphics, runtime_dir):
@@ -142,7 +153,8 @@ def main():
     command = [sys.executable, "-B", "-m", "PyInstaller", "--noconfirm", "--onedir", "--windowed", "--noupx",
                "--name", NAME, "--paths", str(stage), "--distpath", str(DEST), "--workpath", str(BUILD / "pyinstaller"),
                "--specpath", str(BUILD), "--add-data", str(bundled_manifest) + ":.",
-               "--add-data", str(bundled_changelog) + ":."]
+               "--add-data", str(bundled_changelog) + ":.",
+               "--add-data", stage_banner(stage, source_hashes)]
     if loader is not None:
         resources = BUILD / "loader-resources"
         # A build never mutates the admitted native input tree.
@@ -194,6 +206,8 @@ def main():
         if fresh != loader or admit_portable_payload(resources) != staged_loader:
             raise RuntimeError("Loader resources changed during build")
     folder = DEST / NAME
+    if sha(folder / "_internal" / BANNER) != source_hashes["src/" + BANNER.as_posix()]:
+        raise RuntimeError("Packaged launcher banner differs from its canonical source")
     if sha(folder / "_internal/CHANGELOG.md") != changelog_hash:
         raise RuntimeError("Packaged changelog differs from its canonical source")
     if sha(folder / '_internal/quality-presets.json') != source_hashes['src/quality-presets.json']:

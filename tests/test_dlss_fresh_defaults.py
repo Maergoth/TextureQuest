@@ -97,7 +97,7 @@ class PublicGraphicsDefaults(unittest.TestCase):
     def test_fresh_public_defaults_and_conditional_restore(self):
         raw = b'; original\r\n[Foreign]\r\nKeep=1\r\n'
         after, lease = settings.prepare_dlss_config(raw, profile='graphics-world-aio-defaults')
-        self.assertTrue(lease['schema'].endswith('-v9'))
+        self.assertTrue(lease['schema'].endswith('-v10'))
         for key in ('FrameGeneration', 'ManagedSrEnabled', 'NeuralRendering',
                     'SmoothInterfaceText', 'SunLighting', 'CharacterShadows',
                     'EmissiveLights', 'EmissiveParticles', 'EmissiveObjects', 'PointLightShadows',
@@ -109,7 +109,7 @@ class PublicGraphicsDefaults(unittest.TestCase):
         self.assertIn(b'ParticleShadowLimit=16\r\n', after)
         self.assertIn(b'EmissiveLightLimit=64\r\n', after)
         self.assertIn(b'ParticleLightLimit=16\r\n', after)
-        self.assertIn(b'ParticleLightStrengthV3=1.0\r\n', after)
+        self.assertIn(b'ParticleLightStrengthV3=6.0\r\n', after)
         self.assertIn(b'ParticleLightStrengthUnits=3\r\n', after)
         self.assertNotIn(b'ParticleLightStrengthV2=', after)
         self.assertIn(b'ParticleLightRadiusV2=3.2\r\n', after)
@@ -120,6 +120,23 @@ class PublicGraphicsDefaults(unittest.TestCase):
         restored, conflicts = settings.restore_dlss_config(edited, lease)
         self.assertIn(b'PointLightShadows=1', restored)
         self.assertIn('EQ2Graphics.PointLightShadows', conflicts)
+
+    def test_v9_strength_lease_and_edits_survive_new_default(self):
+        fixture = json.loads((Path(__file__).parent / 'fixtures/graphics-defaults-v9-lease.json').read_text())
+        raw, lease = fixture['before'].encode(), fixture['journal']
+        self.assertTrue(lease['schema'].endswith('-v9'))
+        installed = raw + b'ParticleLightStrengthV3=1.0\r\n'
+        self.assertEqual(settings.restore_dlss_config(installed, lease), (raw, ()))
+        custom = installed.replace(b'ParticleLightStrengthV3=1.0', b'ParticleLightStrengthV3=3.25')
+        restored, conflicts = settings.restore_dlss_config(custom, lease)
+        self.assertEqual(restored, custom)
+        self.assertIn('EQ2Graphics.ParticleLightStrengthV3', conflicts)
+        for saved in (installed, custom):
+            updated, receipt = settings.prepare_dlss_config(saved, profile='graphics-world-defaults')
+            self.assertEqual(updated, saved)
+            self.assertEqual(receipt['changes'], [])
+        expected = {**settings.V9_GRAPHICS_WORLD_DEFAULTS, ('EQ2Graphics', 'ParticleLightStrengthV3'): '6.0'}
+        self.assertEqual(settings.GRAPHICS_WORLD_DEFAULTS, expected)
 
     def test_legacy_low_migrates_all_three_switches_and_can_be_restored_exactly(self):
         import texturequest_quality as quality

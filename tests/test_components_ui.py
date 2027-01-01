@@ -57,10 +57,13 @@ class ComponentUI(GraphicsOnlyUI):
         self.assertFalse(self.manager.status(self.game)['components']['effects'])
         self.assertIn(b'NoReloadOnInit=1', (self.game/'ReShade.ini').read_bytes())
 
-    def test_components_and_launch_fit_default_window(self):
+    def test_components_and_primary_action_fit_default_window(self):
+        self.ui.component_graphics.set(True)
+        self.ui.refresh_controls()
         self.tk.geometry('960x640'); self.tk.attributes('-alpha',0); self.tk.deiconify(); self.tk.update()
         for widget in [*self.ui.component_controls.values(), self.ui.quality_dropdown, self.ui.quality_note,
-                       self.ui.graphics_settings_note, self.ui.install_button, self.ui.launch_button]:
+                       self.ui.graphics_settings_note, self.ui.install_button, self.ui.menu_button]:
+            self.assertTrue(widget.winfo_ismapped())
             self.assertGreaterEqual(widget.winfo_rooty(), self.tk.winfo_rooty())
             self.assertLessEqual(widget.winfo_rooty()+widget.winfo_height(), self.tk.winfo_rooty()+self.tk.winfo_height())
 
@@ -70,6 +73,9 @@ class ComponentUI(GraphicsOnlyUI):
                 game = self.root / f'legacy-apply-{effects}-{dlss}'
                 legacy = dict(components.normalize(), effects=effects, dlss=dlss)
                 before = components.save(self.state, game, legacy, expected_before=None)
+                (game / 'paks').mkdir(parents=True)
+                (game / 'EverQuest2.exe').write_bytes(b'test fixture')
+                self.ui.prepared = {'texture_version': '1.3.0', 'named_textures': 1}
                 self.ui.game.set(str(game))
                 status = dict(self.manager.status(game), installed=True, components=legacy,
                               effects_available=True, dlss_available=True)
@@ -126,6 +132,7 @@ class ComponentUI(GraphicsOnlyUI):
         with patch.object(self.manager, '_activate_prepared', return_value=self.state / 'invented-map.bin'):
             self.manager.install(self.game, {'release_sha256': 'a' * 64}, components=selected)
         self.ui.save_components(selected)
+        self.ui.prepared = {'texture_version': '1.3.0', 'named_textures': 1}
         self.ui.refresh_controls()
 
     def test_quality_only_apply_uses_dropdown_without_texture_or_hook_work(self):

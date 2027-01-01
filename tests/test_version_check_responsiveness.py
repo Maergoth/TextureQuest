@@ -105,9 +105,10 @@ class ResponsiveVersionUI(GraphicsOnlyUI):
             ui = app.TextureQuestApp(window, self.state, self.game, startup_check=False)
         self.assertEqual(ui.prepared, value)
         self.assertFalse(ui.release_checked)
-        self.assertIn('Saved texture cache', ui.pack_versions_label.cget('text'))
+        self.assertIn(value['texture_version'], ui.pack_versions_label.cget('text'))
+        self.assertIn('Saved locally', ui.pack_description.cget('text'))
         self.assertNotIn('verified', ui.download_label.cget('text'))
-        self.assertNotIn('Latest', ui.pack_update_label.cget('text'))
+        self.assertNotIn('Latest', ui.pack_notice)
 
     def test_explicit_verify_defers_full_inventory_check_to_worker(self):
         value = self.save_summary()
@@ -139,7 +140,7 @@ class ResponsiveVersionUI(GraphicsOnlyUI):
         partials = [self.ui.events.get_nowait(), self.ui.events.get_nowait()]
         self.assertEqual([row[0] for row in partials], ['version-progress', 'version-progress'])
 
-    def test_partial_verified_result_is_visible_while_other_check_runs(self):
+    def test_partial_verified_result_keeps_action_locked_while_other_check_runs(self):
         self.ui.busy = 'check'
         installer = self.result()['installer']
         self.ui.events.put(('version-progress', dict(installer=installer)))
@@ -147,7 +148,9 @@ class ResponsiveVersionUI(GraphicsOnlyUI):
             self.ui.poll()
         self.assertEqual(self.ui.busy, 'check')
         self.assertEqual(self.ui.update_check['installer'], installer)
-        self.assertIn('current', self.ui.app_update_label.cget('text'))
+        self.assertIn('current', self.ui.app_notice)
+        self.assertEqual(self.ui.install_button.cget('state'), 'disabled')
+        self.assertEqual(self.ui.install_label.cget('text'), 'Checking for updates')
 
     def test_successful_version_check_does_not_start_inventory_verification(self):
         self.ui.events.put(('done', 'check', self.result()))

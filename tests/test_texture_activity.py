@@ -63,7 +63,11 @@ class Progress(unittest.TestCase):
     def window(self):
         window = tk.Tk()
         window.withdraw()
-        self.addCleanup(window.destroy)
+        def close():
+            for callback in window.tk.call('after', 'info'):
+                window.after_cancel(callback)
+            window.destroy()
+        self.addCleanup(close)
         return app.TextureQuestApp(window,self.state,self.state/'game',startup_check=False)
 
     def test_other_window_can_watch_but_cannot_pause_or_rewrite(self):
@@ -72,7 +76,10 @@ class Progress(unittest.TestCase):
             session.overall('Checking saved textures',2400,3000,2400,3000)
             self.assertTrue(ui.follow_setup())
             self.assertEqual(ui.busy,'watch')
-            self.assertEqual(ui.download_button.cget('state'),'disabled')
+            self.assertEqual(ui.install_button.cget('state'),'disabled')
+            self.assertEqual(ui.primary_action.key, '')
+            self.assertEqual(ui.menu.entrycget(ui.menu_actions['repair'],'state'), 'disabled')
+            self.assertTrue(ui.progress_panel.winfo_manager())
             self.assertFalse(ui.pause_button.winfo_manager())
             self.assertEqual(float(ui.progress.cget('value')),80)
             self.assertIn('80.0%', ui.overall_label.cget('text'))

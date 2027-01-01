@@ -1,0 +1,19 @@
+{
+  "before": "[EQ2Graphics]\r\nShadowStrength=1.0\r\nPointShadowSoftness=1.6\r\nOwnLampShaders=0\r\nEmissiveLightStrength=1.0\r\nParticleLightRadiusV2=3.2\r\nParticleLightRadiusUnits=2\r\nPaintedEmissionLight=0.25\r\nPaintedEmissionKept=1.0\r\nOcclusionRadius=0.35\r\nOcclusionStrength=1.25\r\nSunSoftness=0.0\r\nSunShadowMode=0\r\nSunShadowDirectionFix=0\r\nSmoothIndoorTransition=1\r\nAmbientKept=1.0\r\nTextureQuestSunSoftnessPreferenceRealSun=1.6\r\nTextureQuestSunSoftnessUnits=1\r\nParticleLightStrengthUnits=3\r\nAnisotropicFiltering=0\r\nAnisotropy=16\r\nSceneAA=0\r\nSmoothInterfaceText=0\r\nSurfaceSaturation=0.0\r\nPointLightShadows=0\r\nCharacterShadows=0\r\nEmissiveLights=0\r\nEmissiveParticles=0\r\nEmissiveObjects=0\r\nSmoothEmissiveLighting=0\r\nAmbientOcclusion=0\r\nSunLighting=0\r\nShadowedLights=64\r\nEmissiveLightLimit=64\r\nParticleLightLimit=16\r\nParticleShadowLimit=16\r\n",
+  "journal": {
+    "schema": "texturequest-graphics-world-defaults-settings-v9",
+    "changes": [
+      {
+        "section": "EQ2Graphics",
+        "key": "ParticleLightStrengthV3",
+        "before": null,
+        "after": "ParticleLightStrengthV3=1.0\r\n"
+      }
+    ],
+    "created_sections": [],
+    "tail_bridge": null,
+    "before_sha256": "2f7ff8caf05acd31f561ce285141a738f1a758400b332a63baa5160502b0e219",
+    "after_sha256": "f74ea9dc22a179165f89f7f167903b649b58476f263cb75b8d1331c5d0d62fbf",
+    "record_sha256": "e6215278bb1dd8d9c3516b64c9a69f36a99936a2cfef0126b6b2869e52bc61c5"
+  }
+}
