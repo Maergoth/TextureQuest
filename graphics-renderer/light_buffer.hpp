@@ -479,7 +479,7 @@ cbuffer GameConstants : register(b0)
 // game's own filter; above 0, the soft shadow is upsampled from HalfShadow rather than filtered (w)
 cbuffer Softness : register(b1)
 {
-    // x the soft edge's spread, y selects the qualified centred native filter,
+    // x the soft edge's spread, y selects the qualified centred native filter, z enables native distance clipping,
     // w the full-resolution pixels across each HalfShadow texel (0 for direct filtering)
     float4 Softness;
 };
@@ -612,22 +612,6 @@ float FindGameShadow(float2 centred, float depth, float bias)
     return shadow;
 }
 
-// the taps a soft shadow's search or filter takes over a radius of this many texels
-int FindSoftTapCount(float texels)
-{
-    return (int)clamp(ceil(texels * SOFT_TAPS_PER_TEXEL), MIN_SOFT_TAPS, MAX_SOFT_TAPS);
-}
-
-// tap n of count on a disc of radius 1, spread evenly in a golden-angle spiral turned by the pixel's angle
-float2 FindSoftTap(int n, int count, float angle)
-{
-    float turn = n * GOLDEN_ANGLE + angle;
-    return sqrt((n + 0.5) / count) * float2(cos(turn), sin(turn));
-}
-
-// contact-hardening soft shadow, as for lamps: finds the average depth of whatever blocks the sun around the position,
-// then filters over a disc that widens with the distance from it, each tap a bilinear 2x2 compare. Both radii are in
-// world units, at least a texel
 // Gather order is bottom left, bottom right, top right, top left. Outside the known map
 // is unavailable shadow data, so it cannot create a blocker through native border/clamp addressing.
 float4 FindSoftFootprintValidity(float2 position)
@@ -640,14 +624,30 @@ float4 FindSoftFootprintValidity(float2 position)
     return float4(left && bottom, right && bottom, right && top, left && top);
 }
 
-float FindSoftShadow(float2 position, float depth, float bias, int cascade, float2 pixel)
+// Use the same subtexel weights in the blocker search and the final filter. A texel entering the
+// gather footprint should start at zero influence instead of changing the whole disc's radius.
+float4 FindSoftWeights(float2 tap)
+{
+    float2 f = frac(tap * MapSize.x - 0.5);
+    return float4(1 - f.x, f.x, f.x, 1 - f.x) * float4(f.y, f.y, 1 - f.y, 1 - f.y)
+        * FindSoftFootprintValidity(tap);
+}
+
+float FindSoftCompare(float2 tap, float depth, float bias)
+{
+    float4 blocks = ShadowMap.Gather(ShadowMapSampler, tap) + bias < depth;
+    return dot(blocks, FindSoftWeights(tap));
+}
+
+// Keep offsets in shadow-map space. Screen-pixel rotation changes a stationary surface's
+// shadow when the camera moves, especially when many pixels share a distant map texel.
+float FindSoftShadow(float2 position, float depth, float bias, int cascade)
 {
     // Original variants centre one texel right/down; the qualified newer
     // variants centre on the projected coordinate. Keep each native alignment.
     float2 centre = position + (1 - Softness.y) / MapSize.x;
     float texelsPerUnit = 0.5 * length(CascadeRows[cascade * 4].xyz) * MapSize.x;
     float unitsPerDepth = 1 / length(CascadeRows[cascade * 4 + 2].xyz);
-    float angle = 6.2831853 * frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
 
     float searchTexels = max(min(Softness.x * SEARCH_DISTANCE, MAX_SOFT_UNITS) * texelsPerUnit, 1);
     int searchTaps = MIN_SOFT_TAPS;
@@ -657,36 +657,40 @@ float FindSoftShadow(float2 position, float depth, float bias, int cascade, floa
     [loop]
     for (int n = 0; n < searchTaps; ++n)
     {
-        float2 tap = centre + FindSoftTap(n, searchTaps, angle) * searchRadius;
-        float4 valid = FindSoftFootprintValidity(tap);
+        // Include the centre even for a wide search, so a narrow caster can still be found.
+        float turn = n * GOLDEN_ANGLE;
+        float2 tap = centre + float2(cos(turn), sin(turn)) * (n * searchRadius / searchTaps);
+        float4 weight = FindSoftWeights(tap);
         float4 mapDepth = ShadowMap.Gather(ShadowMapSampler, tap);
-        mapDepth = valid > 0 ? mapDepth : 0;
-        float4 blocks = (mapDepth + bias < depth) * valid;
-        blockerSum += dot(mapDepth, blocks);
+        mapDepth = weight > 0 ? mapDepth : 0;
+        float4 blocks = (mapDepth + bias < depth) * weight;
+        blockerSum += dot(depth - mapDepth, blocks);
         blockerCount += dot(blocks, 1);
     }
     // nothing around blocks the sun, or everything does: no soft edge to filter
     if (blockerCount == 0)
         return 0;
-    if (blockerCount == 4 * searchTaps)
+    if (blockerCount >= searchTaps)
         return 1;
 
-    float distance = (depth - blockerSum / blockerCount) * unitsPerDepth;
+    float distance = blockerSum / blockerCount * unitsPerDepth;
     float texels = max(min(Softness.x * distance, MAX_SOFT_UNITS) * texelsPerUnit, 1);
-    int taps = FindSoftTapCount(texels);
+    // Opposite pairs keep the filter centred. Fade the outer pair in continuously so crossing
+    // a tap-count threshold does not move every sample or shift the edge.
+    float pairs = 0.5 * clamp(texels * SOFT_TAPS_PER_TEXEL, MIN_SOFT_TAPS, MAX_SOFT_TAPS);
     float radius = texels / MapSize.x;
     float sum = 0;
     [loop]
-    for (int m = 0; m < taps; ++m)
+    for (int m = 0; m < (int)ceil(pairs); ++m)
     {
-        float2 tap = centre + FindSoftTap(m, taps, angle) * radius;
-        float4 shadowed = (ShadowMap.Gather(ShadowMapSampler, tap) + bias < depth)
-            * FindSoftFootprintValidity(tap);
-        float2 weight = frac(tap * MapSize.x - 0.5);
-        // Gather returns the 2x2 block as bottom left, bottom right, top right, top left
-        sum += lerp(lerp(shadowed.w, shadowed.z, weight.x), lerp(shadowed.x, shadowed.y, weight.x), weight.y);
+        float turn = m * (GOLDEN_ANGLE * 0.5);
+        float2 offset = float2(cos(turn), sin(turn)) * (sqrt((m + 0.5) / pairs) * radius);
+        sum += saturate(pairs - m) * (FindSoftCompare(centre + offset, depth, bias)
+            + FindSoftCompare(centre - offset, depth, bias));
     }
-    return sum / taps;
+    // Ease into the fast paths when only a fraction of a blocker or gap has been found.
+    float confidence = saturate(2 * min(blockerCount, searchTaps - blockerCount));
+    return lerp(blockerCount / searchTaps, sum / (2 * pairs), confidence);
 }
 
 // 1 inside the cascade's square, falling to 0 over its last 1/500
@@ -843,19 +847,29 @@ float FindShadow(GameInterpolants i, Surface surface, Receiver receiver, int cas
         if (Softness.w > 0)
             shadow = FindUpsampledShadow(i.position.xy, surface.depth);
         else
-            shadow = FindSoftShadow(FindMapPosition(receiver.centred), receiver.depth, receiver.bias, cascade,
-                i.position.xy);
+            shadow = FindSoftShadow(FindMapPosition(receiver.centred), receiver.depth, receiver.bias, cascade);
     }
     return shadow;
+}
+
+bool BeyondShadowFade(float distance)
+{
+    return Softness.z > 0 && distance >= max(FadeLength.x, 1);
 }
 
 // what to take off the image: the image times the shadow's strength, faded with distance and fog, times the surface's
 // facing and the cascade's weight
 float4 FinishPass(GameInterpolants i, Surface surface, Receiver receiver, int cascade)
 {
-    float darkening = FindShadow(i, surface, receiver, cascade) * receiver.mask * Strength.x * 10;
     float distance = length(surface.view - FadeCentre.xyz) - FadeStart.x;
+    // The clipped variants discard at the end of the fade. Only discard in the final pass.
+    // A discarded reduced-resolution pixel would leave data from the preceding cascade in HalfShadow.
+    if (BeyondShadowFade(distance))
+        discard;
+    float darkening = FindShadow(i, surface, receiver, cascade) * receiver.mask * Strength.x * 10;
     darkening -= darkening / FadeLength.x * distance * saturate(distance);
+    if (Softness.z > 0)
+        darkening = max(0, darkening);
     darkening *= surface.facing;
     float3 color = Image.Sample(ImageSampler, i.texcoord0.xy).rgb * darkening;
 
@@ -868,13 +882,13 @@ float4 FinishPass(GameInterpolants i, Surface surface, Receiver receiver, int ca
 
 // the soft shadow for the full-resolution pass to upsample, drawn at half resolution: the shadow and the view depth
 // it was found at, the depth -1 where the shadow was skipped so the upsample leaves it out
-float4 FindHalfShadow(GameInterpolants i, Surface surface, Receiver receiver, int cascade)
+float4 FindHalfShadow(Surface surface, Receiver receiver, int cascade)
 {
     float4 result = float4(0, -1, 0, 0);
     [branch]
-    if (FindCoverage(surface, receiver) > 0)
-        result.xy = float2(FindSoftShadow(FindMapPosition(receiver.centred), receiver.depth, receiver.bias, cascade,
-            i.position.xy), surface.depth);
+    if (FindCoverage(surface, receiver) > 0 && !BeyondShadowFade(length(surface.view - FadeCentre.xyz) - FadeStart.x))
+        result.xy = float2(FindSoftShadow(FindMapPosition(receiver.centred), receiver.depth, receiver.bias, cascade),
+            surface.depth);
     return result;
 }
 
@@ -899,19 +913,19 @@ float4 ps_sun_far(GameInterpolants i) : SV_Target
 float4 ps_sun_near_half(GameInterpolants i) : SV_Target
 {
     Surface surface = FindSurface(i);
-    return FindHalfShadow(i, surface, FindNearReceiver(surface), NEAR);
+    return FindHalfShadow(surface, FindNearReceiver(surface), NEAR);
 }
 
 float4 ps_sun_middle_half(GameInterpolants i) : SV_Target
 {
     Surface surface = FindSurface(i);
-    return FindHalfShadow(i, surface, FindMiddleReceiver(surface), MIDDLE);
+    return FindHalfShadow(surface, FindMiddleReceiver(surface), MIDDLE);
 }
 
 float4 ps_sun_far_half(GameInterpolants i) : SV_Target
 {
     Surface surface = FindSurface(i);
-    return FindHalfShadow(i, surface, FindFarReceiver(surface), FAR);
+    return FindHalfShadow(surface, FindFarReceiver(surface), FAR);
 }
 )";
 
@@ -1085,15 +1099,17 @@ struct SunShader
     uint64_t Hash;
     // Same verified receiver/constant interface, with a one-texel-shifted filter origin.
     uint64_t CenteredHash;
+    // Centred filter with distance discard and a nonnegative darkening clamp.
+    uint64_t ClippedHash;
     const char *Entry;
     // the entry point that finds the pass's soft shadow at half resolution
     const char *HalfEntry;
 };
 
 constexpr SunShader SUN_SHADERS[] = {
-    { 0xda2115c6adf602bc, 0xdd6c3f0e1c3d0db7, "ps_sun_near", "ps_sun_near_half" },
-    { 0x3c9b0cbf40efc97d, 0x7265c69891dd5aba, "ps_sun_middle", "ps_sun_middle_half" },
-    { 0x62815a7d83cc5713, 0xecadffe8ccc858ce, "ps_sun_far", "ps_sun_far_half" },
+    { 0xda2115c6adf602bc, 0xdd6c3f0e1c3d0db7, 0xaeec90bf1dfc062c, "ps_sun_near", "ps_sun_near_half" },
+    { 0x3c9b0cbf40efc97d, 0x7265c69891dd5aba, 0x75e7333b56ff9f38, "ps_sun_middle", "ps_sun_middle_half" },
+    { 0x62815a7d83cc5713, 0xecadffe8ccc858ce, 0xcc51ac7099fa7fb1, "ps_sun_far", "ps_sun_far_half" },
 };
 constexpr size_t SUN_SHADER_COUNT = std::size(SUN_SHADERS);
 // the pixel shader constant buffer slot of the softness, one the game's sun shaders do not read
@@ -1149,7 +1165,21 @@ struct SunPass
     UINT ImageSlot;
     int Replacement;
     bool CenteredFilter;
+    bool DistanceClip;
 };
+
+constexpr SunPass IdentifySunPass(uint64_t hash, UINT imageSlot)
+{
+    for (size_t index = 0; index < SUN_SHADER_COUNT; ++index)
+    {
+        const auto &entry = SUN_SHADERS[index];
+        const bool clipped = entry.ClippedHash == hash;
+        const bool centered = clipped || entry.CenteredHash == hash;
+        if (centered || entry.Hash == hash)
+            return { imageSlot, static_cast<int>(index), centered, clipped };
+    }
+    return { imageSlot, -1, false, false };
+}
 
 static ComPtr<ID3D11VertexShader> FullScreenShader;
 static ComPtr<ID3D11PixelShader> HalfDepthShader, BlurXShader, BlurYShader, ApplyShader, ShowShader,
@@ -1360,21 +1390,15 @@ static void OnInitPipeline(device *, pipeline_layout, uint32_t count, const pipe
             continue;
 
         const uint64_t hash = capture::HashCode(desc.code, desc.code_size);
-        int replacement = -1;
-        bool centeredFilter = false;
-        for (size_t index = 0; index < SUN_SHADER_COUNT; ++index)
-            if (SUN_SHADERS[index].Hash == hash || SUN_SHADERS[index].CenteredHash == hash)
-            {
-                replacement = static_cast<int>(index);
-                centeredFilter = SUN_SHADERS[index].CenteredHash == hash;
-            }
+        const SunPass pass = IdentifySunPass(hash, image.BindPoint);
 
         std::lock_guard guard(capture::ClassLock);
         capture::PipelineClass &found = capture::Classes[handle.handle];
         found.Bits |= capture::CLASS_SUN_PASS;
-        found.SunImageSlot = image.BindPoint;
-        found.SunReplacement = replacement;
-        found.SunCenteredFilter = centeredFilter;
+        found.SunImageSlot = pass.ImageSlot;
+        found.SunReplacement = pass.Replacement;
+        found.SunCenteredFilter = pass.CenteredFilter;
+        found.SunDistanceClip = pass.DistanceClip;
     }
 }
 
@@ -2098,13 +2122,13 @@ static void WriteState()
             static_cast<unsigned long long>(frame.DirectionEpoch), frame.CorrectedDirection.x,
             frame.CorrectedDirection.y, frame.CorrectedDirection.z, frame.DirectionAttempts, frame.DirectionApplied);
     }
-    fprintf(file, "\n--- sun shadow shaders: pixel shader, image slot, replacement, centred filter\n");
+    fprintf(file, "\n--- sun shadow shaders: pixel shader, image slot, replacement, centred filter, distance clip\n");
     {
         std::lock_guard guard(capture::ClassLock);
         for (const auto &[shader, found] : capture::Classes)
             if ((found.Bits & capture::CLASS_SUN_PASS) != 0)
-                fprintf(file, "%016llx %u %d %d\n", static_cast<unsigned long long>(shader), found.SunImageSlot,
-                    found.SunReplacement, found.SunCenteredFilter ? 1 : 0);
+                fprintf(file, "%016llx %u %d %d %d\n", static_cast<unsigned long long>(shader), found.SunImageSlot,
+                    found.SunReplacement, found.SunCenteredFilter ? 1 : 0, found.SunDistanceClip ? 1 : 0);
     }
     fclose(file);
 }
@@ -2952,7 +2976,7 @@ static bool DrawSunPass(command_list *cmd, uint32_t vertices, uint32_t instances
     if ((capture::PixelClass.Bits & capture::CLASS_SUN_PASS) == 0)
         return false;
     const SunPass pass = { capture::PixelClass.SunImageSlot, capture::PixelClass.SunReplacement,
-        capture::PixelClass.SunCenteredFilter };
+        capture::PixelClass.SunCenteredFilter, capture::PixelClass.SunDistanceClip };
     const bool soften = softness > 0 && pass.Replacement >= 0;
     if (!fixWanted && !soften)
         return false;
@@ -2987,7 +3011,7 @@ static bool DrawSunPass(command_list *cmd, uint32_t vertices, uint32_t instances
         ctx->PSGetShader(&gameShader, nullptr, nullptr);
         ctx->PSGetConstantBuffers1(SOFTNESS_SLOT, 1, &gameBuffer, &gameFirst, &gameCount);
         const float constants[4] = { softness * SUN_SPREAD_PER_SOFTNESS, pass.CenteredFilter ? 1.0f : 0.0f,
-            0, half ? scale : 0.0f };
+            pass.DistanceClip ? 1.0f : 0.0f, half ? scale : 0.0f };
         ctx->UpdateSubresource(SoftnessBuffer.Get(), 0, nullptr, constants, 0, 0);
         ID3D11Buffer *buffer = SoftnessBuffer.Get();
         ctx->PSSetConstantBuffers(SOFTNESS_SLOT, 1, &buffer);
@@ -3009,6 +3033,9 @@ static bool DrawSunPass(command_list *cmd, uint32_t vertices, uint32_t instances
     }
     cmd->draw(vertices, instances, firstVertex, firstInstance);
     StopTimer(ctx.Get(), SunTimer);
+    if (soften && capture::State == capture::Phase::Capturing && capture::Log)
+        fprintf(capture::Log, "  sun shadow filtered: cascade %d, softness %.3f, scale %.3f, centred %d, distance clip %d\n",
+            pass.Replacement, softness, half ? scale : 1.0f, pass.CenteredFilter ? 1 : 0, pass.DistanceClip ? 1 : 0);
     if (half)
     {
         ID3D11ShaderResourceView *original = gameHalfView.Get();

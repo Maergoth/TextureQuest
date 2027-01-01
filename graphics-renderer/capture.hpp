@@ -85,6 +85,8 @@ struct PipelineClass
     int SunReplacement = -1;
     // Captured native variant whose filter is centred at the projected position.
     bool SunCenteredFilter = false;
+    // Later centred shaders also discard receivers beyond their distance fade.
+    bool SunDistanceClip = false;
 };
 
 // classified pipelines by handle; init_pipeline and destroy_pipeline can run on any thread, so every access holds
