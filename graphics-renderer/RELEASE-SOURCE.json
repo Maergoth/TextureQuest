@@ -12,11 +12,11 @@
     }
   },
   "permission": "Redistribution permission confirmed by the TextureQuest maintainer on 2026-11-02 in this project chat; upstream author was present in voice. This records that permission, not an invented open-source license. Dependency licenses remain separate.",
-  "revision": "TextureQuest 1.13.36",
+  "revision": "TextureQuest 1.13.37",
   "integration_base_commit": "9413279149a959f37be88e018609350aeed0d865",
   "native_release_asset": {
-    "bytes": 1349120,
-    "sha256": "ada626c6c1786ca3d980b16db8a53dc6c21a95f46b56c98c72c49de53de36039"
+    "bytes": 1349632,
+    "sha256": "b7d9352cfe6a65a064b46d0add7e3526844094888d6b314ebb88006789095f65"
   },
   "compile_targets": [
     "addon.cpp"
@@ -39,7 +39,7 @@
       "sha256": "35335115efc71c922b1aae8b1dca6357021ee4d4bf7ec52c19c90a9db77b8c4a"
     }
   },
-  "qualification": "Base-pass animated characters for particle lights. New profiles start at particle strength 6. Validated with Direct3D depth readbacks at five captured light positions, synthetic casters and scene lifetime checks. Live zone appearance unverified.",
+  "qualification": "Base-pass animated characters for particle lights. New profiles start at particle strength 6. Full-radius checks on the outer edge of wide sun shadows. Hardware and WARP edge tests, five particle depth readbacks and synthetic casters. Live zone appearance unverified.",
   "build_validation": {
     "strict_w4_wx": true,
     "warnings": 0,
@@ -134,8 +134,8 @@
     },
     {
       "name": "light_buffer.hpp",
-      "bytes": 176062,
-      "sha256": "5e058ce3206acedb5a5014b2611632a96b62b32102494a7f93890062b6a66dce"
+      "bytes": 176320,
+      "sha256": "1c4c4854f06c89b364dc3ff33271a14ed318486716ba43f6647880e91118c742"
     },
     {
       "name": "lighting_comparison.hpp",

@@ -20,11 +20,20 @@ TextureQuest is a community texture pack for **EverQuest II Origins**. Its aim i
 
 The pack covers **40,978 texture names**, mostly at **1K or 2K**, with selected large creatures and heavily stretched surfaces at **4K**. Some names share the same texture. It covers equipment, characters, creatures and environments. The pack keeps the game's models and animations. Optional Graphical Effects below change lighting. Some fine detail is newly generated, and results vary by texture.
 
+## 1.13.37 Frame Gen, shadows and launcher update
+
+**Play EQ2** is now at the bottom right. The Freeport and Qeynos banner pauses
+while EQ2 runs or the launcher is in the background. Close EQ2 and use the main
+launcher button to update. Keep your existing 1.3.6 texture pack.
+
+- **Advanced → NVIDIA Reflex with Frame Gen** requests low-latency pacing on supported NVIDIA drivers while you play in the foreground. Frame Gen still starts off.
+- Supported NPCs can now cast particle shadows without a nearby lamp. Particle light strength defaults to **6×** on new profiles. Saved values are preserved.
+- The sun shadow filter checks a wider area to reduce angular patches on the ground.
+
 ## 1.13.35 Performance update
 
 Dense particle shadows, ambient occlusion and packed gloss maps take less work
-with the same quality settings. Keep your existing 1.3.6 textures. Close EQ2,
-choose **Get app update** in TextureQuest, then **Finish upgrade** if prompted.
+with the same quality settings.
 
 ## 1.13.34 Lighting and anti-aliasing
 

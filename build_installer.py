@@ -224,6 +224,8 @@ def main():
     shutil.copy2(ROOT / "INSTALLER.txt", folder / "START-HERE.txt")
     licenses = folder / "licenses"
     licenses.mkdir(exist_ok=True)
+    # The native add-on uses a small MIT-licensed subset of NVIDIA's NVAPI ABI.
+    shutil.copy2(ROOT / "graphics-addon/nvapi_reflex_types.hpp", licenses / "NVIDIA-NVAPI.txt")
     versions = {}
     for name in ("psutil", "truststore", "xxhash", "numpy", "Pillow", "opencv-python-headless", "pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "pywin32-ctypes"):
         dist = importlib.metadata.distribution(name)

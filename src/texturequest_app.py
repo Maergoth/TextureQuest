@@ -365,9 +365,9 @@ class TextureQuestApp:
     def build(self):
         style = ttk.Style(self.root)
         style.theme_use("clam")
-        style.configure("Quest.Horizontal.TProgressbar", troughcolor=LINE, background=GREEN,
-                        lightcolor=GREEN, darkcolor=GREEN, bordercolor=LINE,
-                        troughrelief="flat", borderwidth=0, thickness=7)
+        style.configure("Quest.Horizontal.TProgressbar", troughcolor="#091218", background="#e68b39",
+                        lightcolor=GOLD, darkcolor="#a14a17", bordercolor=LINE,
+                        troughrelief="flat", borderwidth=1, thickness=11)
         style.configure("Quest.Vertical.TScrollbar", background=BUTTON, troughcolor=BG,
                         arrowcolor=MUTED, borderwidth=0, arrowsize=10)
         style.configure("Quest.TCombobox", background=BUTTON, fieldbackground=BG,
@@ -406,15 +406,21 @@ class TextureQuestApp:
         self.status_scrollbar.grid(row=0, column=1, sticky="ns")
         self.message.configure(yscrollcommand=self.status_view)
         self.message.bind("<MouseWheel>", self.scroll_status)
-        rim, self.install_button = theme.primary(band, self.run_primary, scale)
-        rim.grid(row=0, column=2, rowspan=2, padx=(16, 0))
-        self.controls.append(self.install_button)
+        tools = tk.Frame(band, bg=WHITE)
+        tools.grid(row=0, column=2, rowspan=2, padx=(16, 0))
+        self.shortcut_button = self.button(tools, "", self.change_graphics_shortcut)
+        self.shortcut_button.pack(side="left", padx=(0, 10))
+        self.menu_button = tk.Menubutton(tools, text="Settings  ▾", bg=BUTTON, fg=INK,
+            activebackground=HOVER, activeforeground=INK, relief="flat", cursor="hand2",
+            font=("Segoe UI Semibold", 10), padx=12, pady=7, highlightthickness=0, takefocus=True)
+        self.menu_button.pack(side="left")
+        self.build_settings_menu()
         self.primary_action = None
         self.paused_setup = False
         self.status_override = False
 
         body = tk.Frame(self.root, bg=BG, padx=26, pady=15)
-        body.grid(row=4, column=0, sticky="ew")
+        body.grid(row=3, column=0, sticky="ew")
         for col in (0, 2):
             body.columnconfigure(col, weight=1, uniform="settings")
         tk.Frame(body, bg=LINE, width=1).grid(row=0, column=1, sticky="ns", padx=24, pady=4)
@@ -474,19 +480,11 @@ class TextureQuestApp:
             size=9, color=MUTED, wraplength=410, justify='left')
         self.graphics_settings_note.grid(row=5, column=0, sticky='ew')
 
-        tk.Frame(self.root, bg=LINE, height=1).grid(row=5, column=0, sticky="ew")
-        tools = tk.Frame(self.root, bg=BG, padx=24, pady=10)
-        tools.grid(row=6, column=0, sticky="ew")
-        self.version_label = self.label(tools, "App " + self.app_version, size=9, color=MUTED)
-        self.version_label.pack(side="left", padx=(0, 14))
-        self.changelog_button = self.button(tools, "What's new", self.open_changelog, track=False)
-        self.changelog_button.pack(side="left")
-        self.menu_button = tk.Menubutton(tools, text="Settings  ▾", bg=BUTTON, fg=INK,
-            activebackground=HOVER, activeforeground=INK, relief="flat", cursor="hand2",
-            font=("Segoe UI Semibold", 10), padx=12, pady=7, highlightthickness=0, takefocus=True)
-        self.menu_button.pack(side="right")
-        self.shortcut_button = self.button(tools, "", self.change_graphics_shortcut)
-        self.shortcut_button.pack(side="right", padx=(0, 10))
+        tk.Frame(self.root, bg=LINE, height=1).grid(row=4, column=0, sticky="ew")
+        self.build_footer(scale)
+        self.refresh_controls()
+
+    def build_settings_menu(self):
         self.menu = tk.Menu(self.menu_button, tearoff=False, bg=WHITE, fg=INK,
                             activebackground=GREEN, activeforeground=DARK, font=("Segoe UI", 10))
         self.menu_button.configure(menu=self.menu)
@@ -505,30 +503,47 @@ class TextureQuestApp:
         item("legacy", "Uninstall old Memory hook…", self.uninstall_legacy_loader)
         item("remove", "Uninstall TextureQuest…", self.confirm_remove)
 
+    def build_footer(self, scale):
+        footer = tk.Frame(self.root, bg=WHITE, padx=24, pady=12)
+        footer.grid(row=5, column=0, sticky="ew")
+        footer.columnconfigure(0, weight=1)
+        self.launcher_info = tk.Frame(footer, bg=WHITE)
+        self.launcher_info.grid(row=0, column=0, sticky="w")
+        self.version_label = self.label(self.launcher_info, "App " + self.app_version, size=9, color=MUTED)
+        self.version_label.pack(side="left", padx=(0, 14))
+        self.changelog_button = self.button(self.launcher_info, "What's new", self.open_changelog, track=False)
+        self.changelog_button.pack(side="left")
 
-        self.progress_panel = tk.Frame(self.root, bg=BG, padx=22, pady=9)
-        self.progress_panel.grid(row=3, column=0, sticky="ew")
+        self.progress_panel = tk.Frame(footer, bg=WHITE)
+        self.progress_panel.grid(row=0, column=0, sticky="ew")
         self.progress_panel.columnconfigure(0, weight=1)
         self.progress = ttk.Progressbar(self.progress_panel, mode="determinate", maximum=100,
                                        style="Quest.Horizontal.TProgressbar")
-        self.stage_strip = tk.Frame(self.progress_panel, bg=BG)
-        self.stage_strip.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        self.stage_strip = tk.Frame(self.progress_panel, bg=WHITE)
+        self.stage_strip.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         self.stage_labels = []
         for index, text in enumerate(activity.STAGES):
             self.stage_strip.columnconfigure(index, weight=1, uniform="step")
-            step = tk.Label(self.stage_strip, text=f"{index+1}   {text}", bg=WHITE, fg=MUTED,
+            step = tk.Label(self.stage_strip, text=f"{index+1}   {text}", bg=WHITE, fg=MUTED, width=1,
                             font=("Segoe UI", 9, "bold"), pady=3)
             step.grid(row=0, column=index, sticky="ew", padx=(0, 3 if index < 3 else 0))
             self.stage_labels.append(step)
         self.stage_strip.grid_remove()
         self.progress.grid(row=1, column=0, sticky="ew")
-        self.pause_button = self.button(band, "Pause setup", self.request_pause, track=False)
-        self.pause_button.configure(font=("Georgia", 13, "bold"), bg=BUTTON, fg=GOLD)
-        self.pause_button.grid(row=0, column=2, rowspan=2, padx=(16, 0), sticky="nsew", pady=5)
+        self.overall_label = self.label(self.progress_panel, "", size=9, color=GREEN, width=1,
+                                        wraplength=600, justify="left")
+        self.overall_label.grid(row=2, column=0, sticky="ew", pady=(4, 0))
+
+        # Anchor every action at the same corner, even when the progress text wraps.
+        actions = tk.Frame(footer, bg=WHITE)
+        actions.grid(row=0, column=1, sticky="se", padx=(22, 0))
+        rim, self.install_button = theme.primary(actions, self.run_primary, scale)
+        rim.grid(row=0, column=0)
+        self.controls.append(self.install_button)
+        self.pause_button = self.button(actions, "Pause setup", self.request_pause, track=False)
+        self.pause_button.configure(font=("Georgia", 13, "bold"), fg=GOLD)
+        self.pause_button.grid(row=0, column=0, sticky="nsew")
         self.pause_button.grid_remove()
-        self.overall_label = self.label(self.progress_panel, "", size=9, color=GREEN, wraplength=1000, justify="left")
-        self.overall_label.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 0))
-        self.refresh_controls()
 
     def set_message(self, text, error=False):
         self.status_override = True
@@ -744,6 +759,8 @@ class TextureQuestApp:
         if not self.busy:
             self.load_quality()
         graphics = self.graphics_status(game)
+        if hasattr(self, 'banner'):
+            self.banner.game_active = bool(graphics.get('active_sessions') or graphics.get('running'))
         component_pending = not graphics.get('unknown') and graphics.get('installed') and components.normalize(graphics.get('components')) != self.selected_components(apply_graphics=True, capabilities=graphics)
         quality_pending = bool(self.quality_snapshot['choice'] and self.component_graphics.get()
                                and graphics.get('renderer_available'))
@@ -781,16 +798,18 @@ class TextureQuestApp:
             graphics=graphics, upgrading=upgrading, pending=component_pending or quality_pending,
             legacy=legacy, problem=problem, paused=self.paused_setup)
         action = self.primary_action
-        self.install_button.configure(text=action.label)
+        self.install_button.configure(text=action.label, font=("Georgia", 18 if action.key == "play" else 13, "bold"))
         self.button_state(self.install_button, bool(action.key))
         self.install_label.configure(text=action.title)
         if not self.busy and not self.status_override:
             self.set_message(action.detail)
             self.status_override = False
         if self.busy:
+            self.launcher_info.grid_remove()
             self.progress_panel.grid()
         else:
             self.progress_panel.grid_remove()
+            self.launcher_info.grid()
         settings = {
             "check": True, "play": valid, "verify": valid and bool(self.prepared),
             "keys": bool(graphics.get("installed")), "legacy": loader.get("installed"),
@@ -1751,6 +1770,10 @@ def main(argv=None):
         root.withdraw()
         def smoke():
             root.update_idletasks()
+            # Exercise frozen animation imports even with a hidden window or reduced motion.
+            scene, first = theme.paint_frame(None, app.banner.original, 0., (960, 320))
+            _, second = theme.paint_frame(scene, app.banner.original, .25, (960, 320))
+            assert first.tobytes() != second.tobytes()
             total = sum(row['bytes'] for row in app.release['archives']) or 1000
             files = len(app.release['archives']) or 100
             app.busy = "update"
@@ -1786,6 +1809,7 @@ def main(argv=None):
                 'contract_sha256': hashlib.sha256(resource('quality-presets.json').read_bytes()).hexdigest()}
             receipt = {"version": app.app_version, "texture_version": texture_version(app.release),
                        "changelog": changelog_smoke,
+                       "banner_animation": True,
                        "quality_presets": quality_smoke,
                        "app_update_status": app.app_notice, "texture_update_status": app.pack_notice,
                        "title": root.title(), "game": app.game.get(),

@@ -31,6 +31,7 @@ class LauncherUI(unittest.TestCase):
             self.app = app_module.TextureQuestApp(self.root, self.folder / "data", startup_check=False)
 
     def tearDown(self):
+        self.app.banner.cancel(None)
         for callback in self.root.tk.call("after", "info"):
             self.root.after_cancel(callback)
         self.root.destroy()

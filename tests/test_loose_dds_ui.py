@@ -48,6 +48,7 @@ class GraphicsOnlyUI(Fixture):
         self.addCleanup(self.close_window)
 
     def close_window(self):
+        self.ui.banner.cancel(None)
         for callback in self.tk.tk.call('after', 'info'):
             self.tk.after_cancel(callback)
         self.tk.destroy()

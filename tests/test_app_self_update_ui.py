@@ -60,7 +60,7 @@ def fake_app(folder):
     app.loader_manager.cache_in_use.return_value=False
     app.upgrade=MagicMock();app.upgrade.needed.return_value=False
     app.dds_store=MagicMock();app.dds_store.summary.return_value=None
-    for name in ('game_entry','menu_button','install_button','version_label','graphics_settings_note','progress_panel',
+    for name in ('game_entry','menu_button','install_button','version_label','graphics_settings_note','progress_panel','launcher_info',
                  'pack_versions_label','pack_description','download_label','install_label','menu','progress',
                  'overall_label','pause_button','shortcut_button'):
         setattr(app,name,Widget())

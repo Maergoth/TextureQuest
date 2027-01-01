@@ -10,7 +10,7 @@ class InstructionsPreserved(unittest.TestCase):
     def test_actual_instructions_menu_callback_works_without_app_update_browser_fallback(self):
         tree=ast.parse(Path(module.__file__).read_text(encoding='utf-8'))
         app=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='TextureQuestApp')
-        build=next(n for n in app.body if isinstance(n,ast.FunctionDef) and n.name=='build')
+        build=next(n for n in app.body if isinstance(n,ast.FunctionDef) and n.name=='build_settings_menu')
         call=next(n for n in ast.walk(build) if isinstance(n,ast.Call)
                   and isinstance(n.func,ast.Name) and n.func.id=='item'
                   and isinstance(n.args[1],ast.Constant) and n.args[1].value=='Instructions')

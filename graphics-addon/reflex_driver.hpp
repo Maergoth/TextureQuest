@@ -36,6 +36,8 @@ class SystemNvApi final:public Api {
  using Initialize=NvStatus(__cdecl*)();using Unload=NvStatus(__cdecl*)();
  using GetStatus=NvStatus(__cdecl*)(IUnknown*,SleepStatus*);
  using SetMode=NvStatus(__cdecl*)(IUnknown*,SleepMode*);
+ using FrameSleep=NvStatus(__cdecl*)(IUnknown*);
+ FrameSleep SleepFn=nullptr;
  Initialize Init=nullptr;Unload End=nullptr;GetStatus GetFn=nullptr;SetMode SetFn=nullptr;
  NvStatus Refuse(){return LibraryMissing;} // Policy owns cleanup even when Open fails.
 public:
@@ -49,7 +51,8 @@ public:
   if(!query)return Refuse();
   Init=reinterpret_cast<Initialize>(query(InitializeId));End=reinterpret_cast<Unload>(query(UnloadId));
   GetFn=reinterpret_cast<GetStatus>(query(GetSleepStatusId));SetFn=reinterpret_cast<SetMode>(query(SetSleepModeId));
-  if(!Init||!End||!GetFn||!SetFn)return Refuse();
+  SleepFn=reinterpret_cast<FrameSleep>(query(SleepId));
+  if(!Init||!End||!GetFn||!SetFn||!SleepFn)return Refuse();
   const auto code=Init();if(code!=Ok)return code;Initialized=true;return Ok;
  }
  NvStatus Get(void* native,SleepStatus& status)override{
@@ -59,6 +62,10 @@ public:
  NvStatus Set(void* native,const SleepMode& request)override{
   if(!Initialized||!native||!SetFn)return Error;
   SleepMode owned=request;return SetFn(static_cast<IUnknown*>(native),&owned);
+ }
+ NvStatus Pace(void* native)override{
+  if(!Initialized||!native||!SleepFn)return Error;
+  return SleepFn(static_cast<IUnknown*>(native));
  }
  NvStatus Close()override{
   // Logical use-close after a successful Initialize. ReShade's destroy_device
@@ -70,7 +77,7 @@ public:
   // Open failures before successful initialization retain explicit cleanup
   // custody and the existing Free failure/retry behavior.
   if(Module){if(!Loader.Free(Module))return Error;Module=nullptr;}
-  Init=nullptr;End=nullptr;GetFn=nullptr;SetFn=nullptr;return Ok;
+  Init=nullptr;End=nullptr;GetFn=nullptr;SetFn=nullptr;SleepFn=nullptr;return Ok;
  }
  // Explicit controller Shutdown/Destroy owns cleanup outside loader lock.
  // There are deliberately no native cleanup calls in this object's destructor.

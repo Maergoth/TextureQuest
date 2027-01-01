@@ -16,6 +16,8 @@ RELEASE-NOTES.md text eol=lf
 /graphics-addon/renderer_binding_probe.hpp -text
 /graphics-addon/selfcheck.cpp -text
 /graphics-addon/RELEASE-NATIVE-SOURCE.json -text
+/graphics-addon/*reflex*.hpp -text
+/graphics-addon/reflex_selfcheck.cpp -text
 /docs/IDLE_HOOK_OVERHEAD.md text eol=lf
 # Runtime FILE hashes are part of the content-verified payload descriptor.
 # Preserve exact bytes on Windows clones, including JSON, Python and licenses.

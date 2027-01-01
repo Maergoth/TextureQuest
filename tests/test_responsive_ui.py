@@ -45,6 +45,44 @@ class ResponsiveUI(unittest.TestCase):
         self.assertLessEqual(left + widget.winfo_width(), self.root.winfo_width())
         self.assertLessEqual(top + widget.winfo_height(), self.root.winfo_height())
 
+    def test_play_and_pause_share_bottom_right_with_progress_on_the_left(self):
+        self.root.attributes("-alpha", 0)
+        self.root.deiconify()
+        ui = self.app
+        self.root.geometry("%dx%d" % self.root.minsize())
+        graphics = dict(available=True, installed=True, components=ui.selected_components(),
+                        shortcut=dict(vk=0x22, modifiers=7))
+        with patch.object(ui, "graphics_status", return_value=graphics), \
+             patch.object(ui, "upgrade_pending", return_value=False), \
+             patch("texturequest_app.game_executable"):
+            ui.game.set(str(self.temp.name))
+            ui.prepared = dict(texture_version="1.3.6", named_textures=40978)
+            ui.refresh_controls()
+            self.root.update()
+            self.assertEqual(ui.primary_action.key, "play")
+            for widget in (ui.shortcut_button, ui.menu_button, ui.install_button, ui.changelog_button):
+                self.assert_inside_window(widget)
+            self.assertLess(ui.menu_button.winfo_rooty(), ui.game_entry.winfo_rooty())
+            self.assertLessEqual(ui.shortcut_button.winfo_rootx() + ui.shortcut_button.winfo_width(),
+                                 ui.menu_button.winfo_rootx())
+            play = ui.install_button
+            x, y = play.winfo_rootx(), play.winfo_rooty()
+            self.assertLess(self.root.winfo_rootx() + self.root.winfo_width() - x - play.winfo_width(), 30)
+            self.assertLess(self.root.winfo_rooty() + self.root.winfo_height() - y - play.winfo_height(), 20)
+            ui.busy = "update"
+            ui.refresh_controls()
+            ui.pause_button.grid()
+            ui.show_setup(dict(task="Downloading custom channels", done=250, total=400, started=0, note=""))
+            self.root.update()
+            self.assertFalse(ui.launcher_info.winfo_ismapped())
+            self.assertLess(ui.progress.winfo_rootx() + ui.progress.winfo_width(), x)
+            self.assertLessEqual(ui.pause_button.winfo_rootx(), x)
+            self.assertLessEqual(ui.pause_button.winfo_rooty(), y)
+            self.assertEqual((play.winfo_rootx(), play.winfo_rooty()), (x, y))
+            self.assertEqual(ui.pause_button.master.winfo_children()[-1], ui.pause_button)
+            for widget in (ui.pause_button, ui.progress, ui.overall_label, *ui.stage_labels):
+                self.assert_inside_window(widget)
+
     def test_all_main_controls_fit_supported_displays_without_body_scrolling(self):
         # Font metrics, widget geometry and wrapping are handled by actual Tk.
         self.root.attributes("-alpha", 0)

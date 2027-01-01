@@ -71,7 +71,7 @@ class DLSSFlow(unittest.TestCase):
         ui.paused_setup = ui.status_override = False
         ui.primary_action = None
         for name in ('game_entry', 'shortcut_button', 'install_button', 'menu', 'version_label',
-                     'graphics_settings_note', 'progress_panel', 'pack_description',
+                     'graphics_settings_note', 'progress_panel', 'launcher_info', 'pack_description',
                      'pack_versions_label', 'download_label', 'install_label'):
             setattr(ui, name, Mock())
         ui.component_controls = {key: Mock() for key in ('textures', 'effects')}

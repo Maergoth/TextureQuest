@@ -4,7 +4,14 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
-## 1.13.36 — Launcher and particle shadows
+## 1.13.37 — Frame Gen, shadows and a new launcher
+
+- NVIDIA Reflex with Frame Gen requests low-latency pacing on supported drivers while EQ2 is in the foreground. Frame Gen still starts off.
+- The sun shadow filter checks the outer edge of soft shadows to reduce angular patches on the ground.
+- The launcher now puts Play EQ2 at the bottom right. The animated Freeport and Qeynos banner pauses while EQ2 runs or the launcher is in the background.
+- Includes the local preview's particle shadows for NPCs and 6× particle light default for new profiles. Existing brightness settings and the 1.3.6 texture pack are unchanged.
+
+## 1.13.36 — Launcher and particle shadows (local preview)
 
 - One main button shows the next step, from installation and updates to playing EQ2. Verification, repair and confirmed removal are in Settings.
 - The launcher features new harbor artwork. It keeps your game folder, quality settings, texture downloads and progress display.

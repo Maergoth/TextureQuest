@@ -34,7 +34,10 @@ class QuietReShade(Fixture):
         for value in (b'PresetPath=my-preset.ini', b'LoadFromDllMain=my-addon.addon64', b'KeyOverlay=36,0,0,0', b'CustomColour=1,2,3'):
             self.assertIn(value, changed)
         self.assertEqual(next((self.state / 'reshade-settings-history').glob('*.ini')).read_bytes(), raw)
-        self.manager.uninstall(self.game)
+        # The fixture is a closed, disposable game. A running real client must
+        # not affect the restore step in this synthetic uninstall.
+        with patch("texturequest_game_settings.ensure_closed"):
+            self.manager.uninstall(self.game)
         self.assertEqual((self.game / 'ReShade.ini').read_bytes(), changed)
 
     def test_new_install_has_no_tutorial_stats_and_home_available(self):

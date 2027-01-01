@@ -132,6 +132,10 @@ It costs extra sampling work and remains individually adjustable in Advanced.
 Supported opaque shader pairs replay material normals. Unknown paths retain
 geometric fallback, so not every model seam or faceted surface is fixed.
 
+Visible NPCs with supported opaque models can cast particle shadows even when
+EQ2 draws no lamp pass. The soft sun shadow filter checks both the centre and
+perimeter of its sample area to reduce angular patches on the ground.
+
 Sun lighting and shadow softening are separate from the corrective sun-direction
 override. The latter has unresolved movement flicker and starts off on fresh
 profiles. **Rebuild lamp lighting** changes falloff/brightness and also starts off.
@@ -145,7 +149,17 @@ and the game's bloom setting remain unchanged.
 Advanced has model presets and pass controls. Explicit saved opt-ins survive
 updates. Motion is estimated; more neural passes cost GPU time. A game cap near
 60 FPS can help pacing. These features do not reduce work EQ2 already rendered.
-Upscaling and Reflex driver mode are removed; legacy requests cannot reactivate them.
+
+**Advanced → NVIDIA Reflex with Frame Gen** is checked by default. It requests
+low-latency pacing on supported NVIDIA drivers once per real game frame while
+Frame Gen is active. It pauses in Original mode, when EQ2 loses focus or when
+Frame Gen stalls. It does not enable Boost, set a frame cap or change the driver
+profile. EQ2 supplies no input or simulation markers to this add-on.
+
+**Requested** means the driver has yet to confirm pacing. **Active** means it
+confirmed low-latency mode and game sleep. **Managed externally** leaves an
+existing pacing configuration alone. **Unavailable** means the required driver
+support is missing. These states do not measure input latency.
 
 **Show FPS** reports rendered Game frames and accepted compositor Output frames,
 including generated frames. Output is not measured monitor scanout. Output hides

@@ -548,15 +548,16 @@ static const int NEAR = 0;
 static const int MIDDLE = 1;
 static const int FAR = 2;
 
-// the farthest a caster is looked for, in world units between it and the surface
-static const float SEARCH_DISTANCE = 20;
+// Concentrate blocker depth samples within the spread of a 20-unit separation.
+static const float INNER_SEARCH_DISTANCE = 20;
 // the widest soft edge and blocker search, in world units. The cascades' maps are the same size over very different
 // areas, so the radius is set in world units and only then turned into each cascade's texels, which keeps the soft edge
 // the same in every cascade
 static const float MAX_SOFT_UNITS = 1;
-// Keep the cheap search on every receiver. Only mixed coverage pays for the denser
-// filter. 13 and 21 opposite pairs distribute the golden-angle samples evenly.
-static const int BLOCKER_TAPS = 16;
+// Eight inner taps resolve nearby blockers. Eight perimeter taps check for gaps
+// or distant casters all the way out to the largest possible filtering radius.
+static const int INNER_TAPS = 8;
+static const int RIM_TAPS = 8;
 static const float SOFT_TAPS_PER_TEXEL = 3.2;
 static const int MIN_SOFT_TAPS = 26;
 static const int MAX_SOFT_TAPS = 42;
@@ -679,17 +680,20 @@ float FindSoftShadow(float2 position, float depth, float bias, int cascade)
     float texelsPerUnit = 0.5 * length(CascadeRows[cascade * 4].xyz) * MapSize.x;
     float unitsPerDepth = 1 / length(CascadeRows[cascade * 4 + 2].xyz);
 
-    float searchTexels = max(min(Softness.x * SEARCH_DISTANCE, MAX_SOFT_UNITS) * texelsPerUnit, SOFT_FOOTPRINT);
-    int searchTaps = BLOCKER_TAPS;
-    float searchRadius = searchTexels / MapSize.x;
+    float maxTexels = max(MAX_SOFT_UNITS * texelsPerUnit, SOFT_FOOTPRINT);
+    float innerRadius = clamp(Softness.x * INNER_SEARCH_DISTANCE * texelsPerUnit, SOFT_FOOTPRINT, maxTexels) / MapSize.x;
+    float outerRadius = maxTexels / MapSize.x;
+    const int searchTaps = INNER_TAPS + RIM_TAPS;
     float blockerSum = 0;
     float blockerCount = 0;
-    [loop]
+    [unroll]
     for (int n = 0; n < searchTaps; ++n)
     {
-        // Include the centre even for a wide search, so a narrow caster can still be found.
-        float turn = n * GOLDEN_ANGLE;
-        float2 tap = centre + float2(cos(turn), sin(turn)) * (n * searchRadius / searchTaps);
+        // A uniform inner disc can still be deep in the penumbra. Taking the
+        // fully dark/lit shortcut there outlines the search pattern on the ground.
+        bool inner = n < INNER_TAPS;
+        float turn = inner ? n * GOLDEN_ANGLE : (n - INNER_TAPS) * (6.2831853 / RIM_TAPS);
+        float2 tap = centre + float2(cos(turn), sin(turn)) * (inner ? n * innerRadius / INNER_TAPS : outerRadius);
         float4 weight;
         float4 mapDepth = GatherSoft(tap, weight);
         mapDepth = weight > 0 ? mapDepth : 0;
@@ -708,8 +712,7 @@ float FindSoftShadow(float2 position, float depth, float bias, int cascade)
     // caster. The old hard one-texel floor left small distant shadows jumping
     // between texels. Adding variances preserves the widening with distance.
     float penumbra = min(Softness.x * distance, MAX_SOFT_UNITS) * texelsPerUnit;
-    float texels = min(sqrt(penumbra * penumbra + SOFT_FOOTPRINT * SOFT_FOOTPRINT),
-        max(MAX_SOFT_UNITS * texelsPerUnit, SOFT_FOOTPRINT));
+    float texels = min(sqrt(penumbra * penumbra + SOFT_FOOTPRINT * SOFT_FOOTPRINT), maxTexels);
     // Opposite pairs keep the filter centred. Fade the outer pair in continuously so crossing
     // a tap-count threshold does not move every sample or shift the edge.
     float pairs = 0.5 * clamp(texels * SOFT_TAPS_PER_TEXEL, MIN_SOFT_TAPS, MAX_SOFT_TAPS);
