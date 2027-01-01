@@ -139,6 +139,8 @@ struct Test
     }
     ComPtr<ID3D11ShaderResourceView> Texture(UINT size, const std::vector<Pixel> &v)
     {
+        if (v.size() != size_t(size) * size)
+            throw std::runtime_error("texture extent mismatch");
         D3D11_TEXTURE2D_DESC td{size,
                                 size,
                                 1,
@@ -210,7 +212,7 @@ struct Test
                               float size = float(N))
     {
         auto cb = Buffer(rows), sb = Buffer(soft);
-        auto ds = Texture(N, depth), is = Texture(N, image), ms = Texture(M, map), fs0 = Texture(N, facing);
+        auto ds = Texture(N, depth), is = Texture(N, image), ms = Texture(UINT(rows[26][0]), map), fs0 = Texture(N, facing);
         c->ClearState();
         FLOAT clear[4]{};
         c->ClearRenderTargetView(rtv.Get(), clear);
@@ -372,6 +374,120 @@ void Check(Test &t, const fs::path &root)
     if (!(global < .00001 && wrongError > .001 && softnessChange > .001 && discarded > 0))
         throw std::runtime_error("native comparison");
 }
+static std::vector<Pixel> RenderSoft(Test &t, int tier, const Test::Rows &rows, const Pixel &soft,
+                                     const std::vector<Pixel> &z, const std::vector<Pixel> &white,
+                                     const std::vector<Pixel> &map)
+{
+    const auto &full = lightbuffer::SoftSunShaders[tier];
+    const float scale = soft[3];
+    if (scale == 0)
+        return t.Render(full.Get(), rows, soft, z, white, map, white);
+    const auto &half = lightbuffer::HalfSunShaders[tier];
+    auto lo = t.Render(half.Get(), rows, soft, z, white, map, white, nullptr, N / scale);
+    // Model the R16G16_FLOAT intermediate before applying the depth-aware upsample.
+    for (auto &pixel : lo)
+        for (int i = 0; i < 2; ++i)
+            pixel[i] = DirectX::PackedVector::XMConvertHalfToFloat(
+                DirectX::PackedVector::XMConvertFloatToHalf(pixel[i]));
+    return t.Render(full.Get(), rows, soft, z, white, map, white, &lo);
+}
+
+// A uniform receiver must stay evenly lit or shadowed as the camera follows the player.
+// Fit the entire inner square and its transitions in one draw. Sum all three additive shadow
+// contributions, including the nominally inactive cascade, to catch both leaks and double darkening.
+static void Cascades(Test &t)
+{
+    constexpr float spans[] = {15, 80, 275};
+    constexpr float depth = 22;
+    constexpr float spread = 5.5f * lightbuffer::SUN_SPREAD_PER_SOFTNESS;
+    const std::vector<Pixel> z(N * N, Pixel{depth}), white(N * N, Pixel{1, 1, 1, 1});
+    Test::Rows rows{};
+    for (int tier = 0; tier < 3; ++tier)
+    {
+        rows[tier * 4][0] = rows[tier * 4 + 1][1] = 2 / spans[tier];
+        rows[tier * 4 + 2] = {0, 0, .001f, .5f - depth * .001f};
+    }
+    rows[14][2] = rows[15][3] = 1;
+    rows[16][0] = .000142857f;
+    rows[18][0] = 100; // keep even the outer corners within the unfaded range
+    rows[19][0] = .1f;
+    rows[23][0] = .001f;
+    rows[25][0] = .0002f;
+    rows[26][0] = M;
+    rows[27][0] = 80;
+    rows[32] = {9.09091f, 9.09091f, 0, 0};
+    rows[33][0] = rows[34][0] = N;
+    rows[35][0] = .8f; // half-strength from fog
+    constexpr float tolerance = .001f;
+    float maxError = 0;
+    int rays = 0;
+    for (int inner : {0, 1})
+    {
+        // One inner-map width projects onto 80 pixels, leaving eight exterior pixels at each side.
+        rows[12][0] = rows[13][1] = spans[inner] * N / (80.f * 4 * depth);
+        for (float scale : {0.f, lightbuffer::FindReducedScale(2054)})
+            for (bool centered : {false, true})
+            {
+                const Pixel soft{spread, float(centered), float(centered), scale};
+                rows[31] = centered ? Pixel{} : Pixel{.5f, .5f};
+                for (float gap : {-10.f, 20.f, 40.f})
+                {
+                    const std::vector<Pixel> map(M * M, Pixel{.5f - gap * .001f});
+                    std::array<std::vector<Pixel>, 3> passes;
+                    for (int tier = 0; tier < 3; ++tier)
+                        passes[tier] = RenderSoft(t, tier, rows, soft, z, white, map);
+                    for (UINT y = 2; y < N - 2; ++y)
+                        for (UINT x = 2; x < N - 2; ++x)
+                        {
+                            float sum = 0;
+                            for (const auto &pass : passes)
+                            {
+                                const float amount = 2 * pass[y * N + x][0];
+                                if (!std::isfinite(amount) || amount < -tolerance || amount > 1 + tolerance)
+                                    throw std::runtime_error("invalid cascade contribution");
+                                sum += amount;
+                            }
+                            maxError = std::max(maxError, std::abs(sum - (gap > 0 ? 1.f : 0.f)));
+                        }
+                    if (gap < 0)
+                        continue;
+                    // As if only the inner pass had a caster, verify the handoff really blends
+                    // to its neighbour along every cardinal and diagonal ray. A missing or
+                    // permanently selected cascade could otherwise pass a uniform sum test.
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx)
+                        {
+                            if (!dx && !dy)
+                                continue;
+                            float previous = 1;
+                            int blended = 0;
+                            for (int radius = 24; radius <= 44; ++radius)
+                            {
+                                const int x = int(N / 2) - int(dx < 0) + dx * radius;
+                                const int y = int(N / 2) - int(dy < 0) + dy * radius;
+                                const float a = 2 * passes[inner][y * N + x][0];
+                                const float b = 2 * passes[inner + 1][y * N + x][0];
+                                if ((radius == 24 && a < .99f) || (radius == 44 && b < .99f) || a > previous + tolerance)
+                                {
+                                    std::printf("handoff tier=%d scale=%.3f ray=%d,%d radius=%d a=%g b=%g previous=%g\n",
+                                                inner, scale, dx, dy, radius, a, b, previous);
+                                    throw std::runtime_error("invalid cascade handoff");
+                                }
+                                blended += int(a > .1f && b > .1f);
+                                previous = a;
+                            }
+                            if (blended < 2)
+                                throw std::runtime_error("abrupt cascade transition");
+                            ++rays;
+                        }
+                }
+            }
+    }
+    std::printf("cascade seam rays=%d max_error=%.9g\n", rays, maxError);
+    if (maxError > tolerance)
+        throw std::runtime_error("uneven shadow at cascade boundary");
+}
+
 // Render a moving diagonal edge in a small window at the captured map densities.
 // Moving one screen pixel and comparing the same surface isolates screen-locked sample noise.
 // Advancing the caster by one shadow texel measures the visible jump as the map updates.
@@ -382,18 +498,19 @@ void Motion(Test &t, const fs::path &root)
     const char *hashes[] = {"aeec90bf1dfc062c", "75e7333b56ff9f38", "cc51ac7099fa7fb1"};
     for (int tier = 0; tier < 3; ++tier)
     {
-        const auto &full = lightbuffer::SoftSunShaders[tier];
-        const auto &half = lightbuffer::HalfSunShaders[tier];
         const auto raw = Read(root / "20270101-022059/shaders" / (std::string("ps_") + hashes[tier] + ".cso"));
         auto native = t.PS(raw.data(), raw.size());
         Test::Rows rows{};
+        // Leave space on both sides for the 1-unit soft footprint and the cascade blend.
+        // This keeps the single-pass motion measurement inside the selected cascade.
+        const UINT size = tier == 0 ? 768 : tier == 1 ? 256 : M;
         const float density = 3000.f / (tier == 0 ? 15.f : tier == 1 ? 80.f : 275.f);
         const float step = tier == 0 ? 0.8f : tier == 1 ? .44f : .37f;
         constexpr float depth = 22;
         for (int j = 0; j < 3; ++j)
         {
-            rows[j * 4] = {2 * density / M, 0, 0, j < tier ? 4.f : 0.f};
-            rows[j * 4 + 1] = {0, 2 * density / M, 0, 0};
+            rows[j * 4] = {2 * density / float(size), 0, 0, j < tier ? 4.f : 0.f};
+            rows[j * 4 + 1] = {0, 2 * density / float(size), 0, 0};
             rows[j * 4 + 2] = {0, 0, .001f, .5f - depth * .001f};
         }
         rows[12][0] = rows[13][1] = step * N / (4 * density * depth);
@@ -403,33 +520,25 @@ void Motion(Test &t, const fs::path &root)
         rows[19][0] = .1f;
         rows[23][0] = .001f;
         rows[25][0] = .0002f;
-        rows[26][0] = M;
+        rows[26][0] = float(size);
         rows[27][0] = 80;
         rows[32] = {9.09091f, 9.09091f, 0, 0};
         rows[33][0] = rows[34][0] = N;
         rows[35][0] = .8f; // half-strength from fog
         const std::vector<Pixel> z(N * N, Pixel{depth}), white(N * N, Pixel{1, 1, 1, 1});
         auto render = [&](float scale, float pan, int advance, bool stock, float gap) {
-            rows[tier * 4][3] = 2 * pan / M;
-            std::vector<Pixel> map(M * M);
-            for (UINT y = 0; y < M; ++y)
-                for (UINT x = 0; x < M; ++x)
+            rows[tier * 4][3] = 2 * pan / float(size);
+            std::vector<Pixel> map(size * size);
+            for (UINT y = 0; y < size; ++y)
+                for (UINT x = 0; x < size; ++x)
                 {
-                    bool blocks = float(x) < float(M / 2) + float(advance) + .23f * (float(y) - M / 2);
-                    map[y * M + x][0] = blocks ? .5f - .001f * gap : 1.f;
+                    bool blocks = float(x) < float(size / 2) + float(advance) + .23f * (float(y) - float(size / 2));
+                    map[y * size + x][0] = blocks ? .5f - .001f * gap : 1.f;
                 }
             Pixel soft{spread, 1, 1, scale};
             if (stock)
                 return t.Render(native.Get(), rows, {}, z, white, map, white);
-            if (scale == 0)
-                return t.Render(full.Get(), rows, soft, z, white, map, white);
-            auto lo = t.Render(half.Get(), rows, soft, z, white, map, white, nullptr, N / scale);
-            // Model the R16G16_FLOAT intermediate before applying the depth-aware upsample.
-            for (auto &pixel : lo)
-                for (int i = 0; i < 2; ++i)
-                    pixel[i] = DirectX::PackedVector::XMConvertHalfToFloat(
-                        DirectX::PackedVector::XMConvertFloatToHalf(pixel[i]));
-            return t.Render(full.Get(), rows, soft, z, white, map, white, &lo);
+            return RenderSoft(t, tier, rows, soft, z, white, map);
         };
         auto error = [](const std::vector<Pixel> &a, const std::vector<Pixel> &b, int shift) {
             double sum = 0;
@@ -488,6 +597,7 @@ int wmain(int argc, wchar_t **argv)
         sun_test::Test device(sun_test::vertexSource, hardware);
         sun_test::Check(device, argv[1]);
         sun_test::Motion(device, argv[1]);
+        sun_test::Cascades(device);
         lightbuffer::OnDestroyDevice(nullptr);
         std::puts("PASS sun shader comparison");
     }

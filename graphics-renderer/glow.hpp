@@ -105,7 +105,7 @@ float4 main(uint id : SV_VertexID) : SV_Position
 
 // adds the glow lights to the light buffer, each the light from a patch of glowing surface with a soft shadow from its
 // cube map, found at reduced resolution by ps_reduced_light and upsampled by ps_upsample
-constexpr const char *LIGHT_SHADER = R"(
+static const std::string LIGHT_SHADER_SOURCE = std::string{R"(
 cbuffer Frame : register(b0)
 {
     // the inverse of the camera-relative world-to-clip transform, as rows
@@ -162,14 +162,7 @@ R"(
 SamplerComparisonState Compare : register(s0);
 SamplerState ShadowPoint : register(s1);
 
-static const float2 POISSON[16] = {
-    float2(-0.94201624, -0.39906216), float2(0.94558609, -0.76890725), float2(-0.09418410, -0.92938870),
-    float2(0.34495938, 0.29387760), float2(-0.91588581, 0.45771432), float2(-0.81544232, -0.87912464),
-    float2(-0.38277543, 0.27676845), float2(0.97484398, 0.75648379), float2(0.44323325, -0.97511554),
-    float2(0.53742981, -0.47373420), float2(-0.26496911, -0.41893023), float2(0.79197514, 0.19090188),
-    float2(-0.24188840, 0.99706507), float2(-0.81409955, 0.91437590), float2(0.19984126, 0.78641367),
-    float2(0.14383161, -0.14100790) };
-static const float2 SQUARE[4] = { float2(-0.5, -0.5), float2(0.5, -0.5), float2(-0.5, 0.5), float2(0.5, 0.5) };
+)"} + shadowmaps::LAMP_FILTER + R"(
 // a light adding less than this to the light buffer is left out
 static const float CUTOFF = 1.0 / 2048;
 // a light with less than this share of the pixel's glow light gets the 4-tap shadow filter
@@ -199,55 +192,41 @@ float DeviceDepth(float along, float nearPlane, float farPlane)
     return farPlane / (farPlane - nearPlane) - farPlane * nearPlane / ((farPlane - nearPlane) * along);
 }
 
-// the lit share of 16 or 4 taps around a direction, spread over the soft edge's width
-float LinearShadowDepth(float depth,float nearPlane,float farPlane)
-{return nearPlane*farPlane/(farPlane-depth*(farPlane-nearPlane));}
-
-// Same contact-hardening world/angular softness contract as native point lamps.
-// Weak lights retain the four-tap quality tier, with the same blocker/penumbra math.
-float FilterShadow(TextureCubeArray<float> maps,float3 axis,float3 tangent,float3 bitangent,float2x2 rotation,
-    float layer,float reference,bool full,float along,float farPlane)
+float FilterShadow(TextureCubeArray<float> maps, float3 direction, float3 tangent, float3 bitangent,
+    float layer, float reference, bool full, float along, float farPlane)
 {
-    float3 direction=normalize(axis);float spread=max(Reduced.z,0);
-    if(spread<=0)return maps.SampleCmpLevelZero(Compare,float4(direction,layer),reference);
-    float searchRadius=Reduced.w>.5?min(spread*2/along,.2):min(spread*20,1)/along;
-    float blockerSum=0,blockerCount=0;int count=full?16:4;
-    [loop]for(int n=0;n<count;++n)
-    {
-        float2 sample=full?POISSON[n]:SQUARE[n];float2 offset=mul(rotation,sample)*searchRadius;
-        float blocker=LinearShadowDepth(maps.SampleLevel(ShadowPoint,float4(direction+tangent*offset.x+bitangent*offset.y,layer),0),Counts.y,farPlane);
-        if(blocker<along){blockerSum+=blocker;blockerCount+=1;}
-    }
-    if(blockerCount==0)return 1;
-    float distance=blockerSum/blockerCount;
-    float radius=Reduced.w>.5?clamp(spread*(along-distance)/(distance*along),.0015,.15)
-        :max(min(spread*(along-distance),1)/along,.0015);
-    float lit=0;[loop]for(int i=0;i<count;++i)
-    {
-        float2 sample=full?POISSON[i]:SQUARE[i];float2 offset=mul(rotation,sample)*radius;
-        lit+=maps.SampleCmpLevelZero(Compare,float4(direction+tangent*offset.x+bitangent*offset.y,layer),reference);
-    }
-    return lit/count;
+    return LampPCSS(maps, ShadowPoint, Compare, direction, tangent, bitangent, layer, reference,
+        along, Counts.y, farPlane, max(Reduced.z,0), Reduced.w > .5, full);
 }
 
-float FilterLightShadow(float size, float3 axis, float3 tangent, float3 bitangent, float2x2 rotation, float layer,
+float FilterLightShadow(float size, float3 axis, float3 tangent, float3 bitangent, float layer,
     float reference, bool full,float along,float farPlane)
 {
+    float result = 1;
     if (size < 0.5)
-        return FilterShadow(Maps0, axis, tangent, bitangent, rotation, layer, reference, full,along,farPlane);
-    if (size < 1.5)
-        return FilterShadow(Maps1, axis, tangent, bitangent, rotation, layer, reference, full,along,farPlane);
-    if (size < 2.5)
-        return FilterShadow(Maps2, axis, tangent, bitangent, rotation, layer, reference, full,along,farPlane);
-    return FilterShadow(Maps3, axis, tangent, bitangent, rotation, layer, reference, full,along,farPlane);
+        result = FilterShadow(Maps0, axis, tangent, bitangent, layer, reference, full, along, farPlane);
+    else if (size < 1.5)
+        result = FilterShadow(Maps1, axis, tangent, bitangent, layer, reference, full, along, farPlane);
+    else if (size < 2.5)
+        result = FilterShadow(Maps2, axis, tangent, bitangent, layer, reference, full, along, farPlane);
+    else
+        result = FilterShadow(Maps3, axis, tangent, bitangent, layer, reference, full, along, farPlane);
+    return result;
 }
 
-float FilterParticleShadow(float bank,float3 axis,float3 tangent,float3 bitangent,float2x2 rotation,float cube,float reference,bool full,float along,float farPlane)
+float FilterParticleShadow(float bank, float3 axis, float3 tangent, float3 bitangent, float cube,
+    float reference, bool full, float along, float farPlane)
 {
-    if(bank<.5)return FilterShadow(ParticleMaps0,axis,tangent,bitangent,rotation,cube,reference,full,along,farPlane);
-    if(bank<1.5)return FilterShadow(ParticleMaps1,axis,tangent,bitangent,rotation,cube,reference,full,along,farPlane);
-    if(bank<2.5)return FilterShadow(ParticleMaps2,axis,tangent,bitangent,rotation,cube,reference,full,along,farPlane);
-    return FilterShadow(ParticleMaps3,axis,tangent,bitangent,rotation,cube,reference,full,along,farPlane);
+    float result = 1;
+    if (bank < 0.5)
+        result = FilterShadow(ParticleMaps0, axis, tangent, bitangent, cube, reference, full, along, farPlane);
+    else if (bank < 1.5)
+        result = FilterShadow(ParticleMaps1, axis, tangent, bitangent, cube, reference, full, along, farPlane);
+    else if (bank < 2.5)
+        result = FilterShadow(ParticleMaps2, axis, tangent, bitangent, cube, reference, full, along, farPlane);
+    else
+        result = FilterShadow(ParticleMaps3, axis, tangent, bitangent, cube, reference, full, along, farPlane);
+    return result;
 }
 
 // what a light adds to a surface before its shadow, and how far inside its reach the surface is, 1 well inside
@@ -348,8 +327,6 @@ bool FindSurface(float2 pixel, out float3 world, out float3 normal, out float ca
 // the light the glow lights add with their shadows, and in unshadowed the same lights without their shadows
 float3 FindShadowedLight(float2 position, float3 world, float3 normal, float total, out float3 unshadowed)
 {
-    float angle = 6.2831853 * frac(52.9829189 * frac(dot(position, float2(0.06711056, 0.00583715))));
-    float2x2 rotation = float2x2(cos(angle), -sin(angle), sin(angle), cos(angle));
     float3 sum = 0;
     float3 skipped = 0;
     unshadowed = 0;
@@ -383,16 +360,18 @@ float3 FindShadowedLight(float2 position, float3 world, float3 normal, float tot
         float lit = 1;
         if (along < light.Shadow.x && Counts.w <= 0 && Counts.z > 0)
         {
-            float reference = DeviceDepth(max(along * 0.985 - 0.02, Counts.y), Counts.y, light.Shadow.x);
-            float3 axis = toPixel / along;
-            float3 up = abs(axis.y) < 0.99 * length(axis) ? float3(0, 1, 0) : float3(1, 0, 0);
-            float3 tangent = normalize(cross(up, axis));
-            float3 bitangent = normalize(cross(axis, tangent));
-            bool full = strength >= FULL_FILTER_SHARE * total;
-            lit = FilterLightShadow(light.Position.w, axis, tangent, bitangent, rotation, light.Normal.w, reference, full,max(along*.985-.02,Counts.y),light.Shadow.x);
+            float receiver = max(along * 0.985 - 0.02, Counts.y);
+            float reference = DeviceDepth(receiver, Counts.y, light.Shadow.x);
+            float3 axis = normalize(toPixel);
+            float3 tangent, bitangent;
+            LampFrame(axis, tangent, bitangent);
+            bool full = light.Moving.x > 0 || strength >= FULL_FILTER_SHARE * total;
+            lit = FilterLightShadow(light.Position.w, axis, tangent, bitangent, light.Normal.w, reference, full, receiver, light.Shadow.x);
             if (light.Moving.x > 0)
-                lit = min(lit, FilterShadow(MovingMaps, axis, tangent, bitangent, rotation, light.Moving.z, reference, full,max(along*.985-.02,Counts.y),light.Shadow.x));
-            if(light.Shadow.z>0)lit=min(lit,FilterParticleShadow(light.Shadow.w,axis,tangent,bitangent,rotation,light.Shadow.z-1,reference,full,max(along*.985-.02,Counts.y),light.Shadow.x));
+                lit = min(lit, FilterShadow(MovingMaps, axis, tangent, bitangent, light.Moving.z, reference, full, receiver, light.Shadow.x));
+            if (light.Shadow.z > 0)
+                lit = min(lit, FilterParticleShadow(light.Shadow.w, axis, tangent, bitangent,
+                    light.Shadow.z - 1, reference, full, receiver, light.Shadow.x));
         }
         lit=1-saturate(Counts.z)*(1-lit);
         sum += contribution * lit;
@@ -588,6 +567,7 @@ Output ps_upsample_smooth(float4 position : SV_Position)
     return output;
 }
 )";
+static const char *const LIGHT_SHADER = LIGHT_SHADER_SOURCE.c_str();
 
 // Adds the known painted-world pass back with its constant retained share.
 constexpr const char *COMPOSITE_SHADER = R"(
@@ -2136,8 +2116,8 @@ static void DrawLights(ID3D11DeviceContext *ctx,ID3D11ShaderResourceView *materi
         const float reach = shadowmaps::FindShadowRadius(light);
         const int size = shadowmaps::GetSizeIndex(slot);
         // full-size slots also have a moving-object map, whose cube is the slot's place in its array
-        const int particleMap=shadowmaps::particle_moving::Binding(slot,light);
-        const bool movingUsed = particleMap<0 && slot < shadowmaps::SIZE_STARTS[1] && shadowmaps::MovingMapUsed[slot];
+        const bool movingUsed = slot < shadowmaps::SIZE_STARTS[1] && shadowmaps::MovingMapUsed[slot];
+        const int particleMap = movingUsed ? -1 : shadowmaps::particle_moving::Binding(slot,light);
         constants.Lights[count++] = { { light.BuiltPosition.x, light.BuiltPosition.y, light.BuiltPosition.z, static_cast<float>(size) },
             { light.GlowColour.x, light.GlowColour.y, light.GlowColour.z, reach },
             { light.GlowNormal.x, light.GlowNormal.y, light.GlowNormal.z, static_cast<float>(slot - shadowmaps::SIZE_STARTS[size]) },

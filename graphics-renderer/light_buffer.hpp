@@ -21,6 +21,7 @@
 #include <algorithm>
 #include "sun_state_policy.hpp"
 #include "sun_softness_settings.hpp"
+#include "scene_aa.hpp"
 #include "owned_sun_constants.hpp"
 #include <atomic>
 #include <chrono>
@@ -706,6 +707,18 @@ float FindEdgeFade(float2 position, float rate)
     return min(min(min(position.x, position.y) * rate, 1), min((1 - max(position.x, position.y)) * rate, 1));
 }
 
+// Hand off the entire footprint before it touches the border. World-space radii convert differently
+// on each map. Include the gather footprint and the legacy one-texel shift, even at minimum softness.
+// Use the same calculation on both sides of each handoff, including the corners.
+float SoftMapWeight(float2 position, int cascade, float rate)
+{
+    float texel = 1 / MapSize.x;
+    float guard = max(texel, 0.5 * length(CascadeRows[cascade * 4].xyz) * MAX_SOFT_UNITS)
+        + (2 - Softness.y) * texel;
+    float edge = min(min(position.x, position.y), 1 - max(position.x, position.y));
+    return smoothstep(0, 1, (edge - guard) * rate);
+}
+
 // half a pixel in screen texture units
 float2 FindPixelOffset()
 {
@@ -759,6 +772,11 @@ Receiver FindNearReceiver(Surface surface)
     receiver.bias = NearBias.x;
     receiver.mask = FindInside(position);
     receiver.weight = FindEdgeFade(position, EdgeFadeRate.x);
+    if (Softness.x > 0)
+    {
+        receiver.mask = 1;
+        receiver.weight = SoftMapWeight(position, NEAR, EdgeFadeRate.x);
+    }
     return receiver;
 }
 
@@ -775,6 +793,14 @@ Receiver FindMiddleReceiver(Surface surface)
     receiver.mask = FindInside(position);
     receiver.weight = all(nearPosition >= 0 && nearPosition <= 1) ? 1 - FindEdgeFade(nearPosition, EdgeFadeRate.x)
         : FindEdgeFade(position, EdgeFadeRate.y);
+    if (Softness.x > 0)
+    {
+        // The near pass uses zero offset, even if the native middle pass adds a half pixel.
+        nearPosition = FindMapPosition(FindCentredPosition(surface.world, NEAR, 0));
+        receiver.mask = 1;
+        receiver.weight = (1 - SoftMapWeight(nearPosition, NEAR, EdgeFadeRate.x))
+            * SoftMapWeight(position, MIDDLE, EdgeFadeRate.y);
+    }
     return receiver;
 }
 
@@ -789,6 +815,13 @@ Receiver FindFarReceiver(Surface surface)
     receiver.bias = FarBias.x;
     receiver.mask = 1 - FindInside(FindMapPosition(FindCentredPosition(surface.world, NEAR, offset)));
     receiver.weight = 1 - FindEdgeFade(middlePosition, EdgeFadeRate.y) * FindInside(middlePosition + 0.0001);
+    if (Softness.x > 0)
+    {
+        float2 nearPosition = FindMapPosition(FindCentredPosition(surface.world, NEAR, 0));
+        receiver.mask = 1;
+        receiver.weight = (1 - SoftMapWeight(nearPosition, NEAR, EdgeFadeRate.x))
+            * (1 - SoftMapWeight(middlePosition, MIDDLE, EdgeFadeRate.y));
+    }
     return receiver;
 }
 
@@ -1209,6 +1242,12 @@ using tq_sun::ScopedSunConstants;
 
 // the render target and depth target the game has bound, compared only, never held
 static ID3D11Resource *CurrentTarget, *CurrentDepth;
+static tq_aa::Sequence SceneCopies;
+static ComPtr<ID3D11PixelShader> SceneAA;
+static bool SceneAAFailed;
+// Compiled once by the existing lamp worker. Bytecode is device independent.
+static ComPtr<ID3DBlob> SceneAACode;
+static std::atomic<bool> SceneAAReady{false};
 // whether the bound render target is screen-sized
 static bool ScreenTarget;
 // screen-sized render targets bound this frame, the light buffer candidates
@@ -1467,6 +1506,9 @@ static void ReleaseLightBuffer()
 
 static void OnDestroyDevice(device *)
 {
+    SceneAA.Reset();
+    SceneAAFailed = false;
+    SceneCopies = {};
     ReleaseLightBuffer();
     SunMasterActive=false;
     tq_sun::ResetConstants();
@@ -1519,6 +1561,12 @@ static ComPtr<ID3DBlob> CompileShader(const char *entry, const char *target, con
     if (errors)
         reshade::log::message(reshade::log::level::error, static_cast<const char *>(errors->GetBufferPointer()));
     return nullptr;
+}
+
+static void CompileSceneAA()
+{
+    SceneAACode = CompileShader("ps_main", "ps_5_0", tq_aa::Shader);
+    SceneAAReady.store(true, std::memory_order_release);
 }
 
 static bool CreatePixelShader(ID3D11Device *dev, const char *entry, ComPtr<ID3D11PixelShader> &out,
@@ -2189,6 +2237,7 @@ static ID3D11Resource *GetResource(uint64_t view, ComPtr<ID3D11Resource> &resour
 // forgets what the light buffer's last pass left, for a pass that draws a scene into it again
 static void StartScene(bool ordinaryFrame=false)
 {
+    SceneCopies = {};
     if(!ordinaryFrame)
     {
         DirectionCorrection.Clear();
@@ -3205,10 +3254,109 @@ static bool IsPartialView(shadowmaps::BoundDraw &bound)
         && (viewport.Width < shadowmaps::ScreenWidth || viewport.Height < shadowmaps::ScreenHeight);
 }
 
+// Only inspect native bindings for the exact pair of copy shaders. Other full-screen
+// draws include intermediate composites, inspection windows and the final HUD blit.
+static tq_aa::Copy ReadSceneCopy(shadowmaps::BoundDraw &bound, ComPtr<ID3D11PixelShader> &pixel)
+{
+    const auto &call = bound.Call;
+    if (call.Indexed || call.Count != 3 || call.Instances != 1 || call.First || call.FirstInstance
+        || !Processed || !ScreenTarget || !CurrentDepth || ShowOcclusion || !tq_world::Managed.Enabled()
+        || !(tq_world::Work.Mask() & tq_world::EffectWork))
+        return {};
+
+    UINT count;
+    const auto &vp = bound.GetViewport(count);
+    if (count != 1 || vp.TopLeftX || vp.TopLeftY
+        || vp.Width != shadowmaps::ScreenWidth || vp.Height != shadowmaps::ScreenHeight)
+        return {};
+    const auto *blend = bound.GetBlend();
+    const auto *depth = bound.GetDepth();
+    if ((blend && (blend->AlphaToCoverageEnable || blend->RenderTarget[0].BlendEnable
+                   || (blend->RenderTarget[0].RenderTargetWriteMask & 7) != 7))
+        || !depth || depth->DepthEnable || depth->StencilEnable)
+        return {};
+
+    auto *ctx = bound.Context;
+    D3D11_PRIMITIVE_TOPOLOGY topology;
+    ctx->IAGetPrimitiveTopology(&topology);
+    ComPtr<ID3D11VertexShader> vertex;
+    ctx->VSGetShader(&vertex, nullptr, nullptr);
+    ctx->PSGetShader(&pixel, nullptr, nullptr);
+    if (topology != D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST || !vertex || !pixel
+        || reinterpret_cast<uintptr_t>(vertex.Get()) != capture::VertexShader
+        || reinterpret_cast<uintptr_t>(pixel.Get()) != capture::PixelShader)
+        return {};
+
+    ComPtr<ID3D11ShaderResourceView> input;
+    ComPtr<ID3D11RenderTargetView> output;
+    ComPtr<ID3D11DepthStencilView> dsv;
+    ctx->PSGetShaderResources(0, 1, &input);
+    ctx->OMGetRenderTargets(1, &output, &dsv);
+    if (!input || !output || !dsv)
+        return {};
+    ComPtr<ID3D11Resource> source, target, z;
+    input->GetResource(&source);
+    output->GetResource(&target);
+    dsv->GetResource(&z);
+    D3D11_TEXTURE2D_DESC size;
+    D3D11_SHADER_RESOURCE_VIEW_DESC from;
+    D3D11_RENDER_TARGET_VIEW_DESC to;
+    input->GetDesc(&from);
+    output->GetDesc(&to);
+    if (target.Get() != CurrentTarget || z.Get() != CurrentDepth || !IsScreenSized(z.Get(), size)
+        || !IsScreenSized(source.Get(), size) || from.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D
+        || to.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || from.Format != DXGI_FORMAT_B8G8R8A8_UNORM
+        || to.Format != from.Format)
+        return {};
+    return { reinterpret_cast<uintptr_t>(source.Get()), reinterpret_cast<uintptr_t>(target.Get()),
+        reinterpret_cast<uintptr_t>(z.Get()), size.Width, size.Height };
+}
+
+template<class Draw>
+static bool TrySceneAA(shadowmaps::BoundDraw &bound, Draw draw)
+{
+    if (SceneCopies.applied || SceneAAFailed)
+        return false;
+    if (!(capture::PixelClass.Bits & capture::VertexClass.Bits & capture::CLASS_SCENE_COPY))
+    {
+        if (SceneCopies.first.source)
+            SceneCopies.first = {};
+        return false;
+    }
+    ComPtr<ID3D11PixelShader> native;
+    if (!SceneCopies.Observe(ReadSceneCopy(bound, native)))
+        return false;
+    auto *ctx = bound.Context;
+    if (!SceneAA)
+    {
+        // Leave early frames native while the shader worker is busy.
+        if (!SceneAAReady.load(std::memory_order_acquire))
+            return false;
+        ComPtr<ID3D11Device> dev;
+        ctx->GetDevice(&dev);
+        if (!SceneAACode || FAILED(dev->CreatePixelShader(SceneAACode->GetBufferPointer(),
+                SceneAACode->GetBufferSize(), nullptr, &SceneAA)))
+        {
+            // Leave other lighting passes running, even if the driver rejects the AA shader.
+            SceneAAFailed = true;
+            return false;
+        }
+    }
+    SceneCopies.applied = true;
+    ctx->PSSetShader(SceneAA.Get(), nullptr, 0);
+    draw();
+    ctx->PSSetShader(native.Get(), nullptr, 0);
+    if (capture::State == capture::Phase::Capturing && capture::Log)
+        fprintf(capture::Log, "--- scene anti-aliasing at draw %u before UI\n", capture::DrawIndex);
+    return true;
+}
+
 // the light buffer's part of a game draw, run after shadows::HandleDraw's for the same draw
 static bool HandleDraw(command_list *cmd, shadowmaps::BoundDraw &bound)
 {
     if(!tq_world::Work.Tracking())return false;
+    if (TrySceneAA(bound, [cmd] { cmd->draw(3, 1, 0, 0); }))
+        return true;
     if (IsPartialView(bound))
         return false;
 

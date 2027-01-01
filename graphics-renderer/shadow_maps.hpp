@@ -6,7 +6,7 @@
 // it was drawn with, and the nearest lights get a depth cube map drawn from those objects. A map stays in its slot until
 // the slot is needed for a nearer light, and is redrawn only when its light is new to the slot or has new objects.
 // The nearest lights get full-size maps and further ones smaller maps, each size in its own cube map array.
-// Meshes seen moving, such as characters, go into a second, smaller cube map per light that is redrawn every frame, for
+// Meshes seen moving, such as characters, go into a second cube map per light that is redrawn every frame, for
 // the lights with full-size maps only.
 #pragma once
 #include <reshade.hpp>
@@ -26,6 +26,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <string>
 #include "lamp_holder_policy.hpp"
 #include "emission_policy.hpp"
 #include "sun_softness_settings.hpp"
@@ -46,8 +47,96 @@ static_assert((SIZE_STARTS[1]-SIZE_STARTS[0])*6 <= D3D11_REQ_TEXTURE2D_ARRAY_AXI
 static_assert((SIZE_STARTS[2]-SIZE_STARTS[1])*6 <= D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION);
 static_assert((SIZE_STARTS[3]-SIZE_STARTS[2])*6 <= D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION);
 static_assert((MAX_LIGHTS-SIZE_STARTS[3])*6 <= D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION);
-constexpr UINT MOVING_FACE_SIZE = 512;
+constexpr UINT PREFERRED_MOVING_FACE_SIZE = 1024;
+constexpr UINT FALLBACK_MOVING_FACE_SIZE = 512;
+// Resolved once on the render thread during allocation. Shader compilation never reads mutable device state.
+static UINT MOVING_FACE_SIZE = PREFERRED_MOVING_FACE_SIZE;
 constexpr UINT MAX_MOVING = 256;
+
+constexpr const char *LAMP_FILTER = R"(
+// Opposite pairs prevent the centre of the shadow from drifting as its width changes.
+static const float2 POISSON[16] = {
+    float2(.25000,0), float2(-.25000,0), float2(-.31929,.29250), float2(.31929,-.29250),
+    float2(.04887,-.55688), float2(-.04887,.55688), float2(.40246,.52493), float2(-.40246,-.52493),
+    float2(-.73855,-.13064), float2(.73855,.13064), float2(.69960,-.44504), float2(-.69960,.44504),
+    float2(-.23400,.87043), float2(.23400,-.87043), float2(-.44627,-.85928), float2(.44627,.85928)
+};
+static const float2 LAMP_QUAD[4] = {
+    float2(-.5,-.5),float2(.5,.5),float2(-.5,.5),float2(.5,-.5)
+};
+static const float2 LAMP_SEARCH[9] = {
+    float2(0,0),float2(.21,.14),float2(-.21,-.14),float2(-.23,.45),float2(.23,-.45),
+    float2(.56,.46),float2(-.56,-.46),float2(.70,-.60),float2(-.70,.60)
+};
+// The same projected kernel for native lamps, the added-light pass and glow.
+// The tangent frame depends only on the ray from the light, never on screen coordinates.
+// The exceptional direction points straight up, away from receivers below a lamp.
+void LampFrame(float3 direction, out float3 tangent, out float3 bitangent)
+{
+    float2 xz = direction.xz;
+    float2 t = xz * ((1 + direction.y) / max(dot(xz, xz), 1e-12));
+    tangent = float3(1 - xz.x * t.x, direction.x, -xz.x * t.y);
+    bitangent = float3(-xz.y * t.x, direction.z, 1 - xz.y * t.y);
+}
+
+// Local texel position in the cube face selected by D3D. A gathered footprint crosses
+// face boundaries through the cube sampler. D3D returns BL, BR, TR, TL.
+float4 LampWeights(float3 ray, float size)
+{
+    float3 a = abs(ray);
+    float2 uv;
+    if (a.x >= max(a.y,a.z)) uv = float2(ray.x > 0 ? -ray.z : ray.z, -ray.y) / a.x;
+    else if (a.y >= a.z) uv = float2(ray.x, ray.y > 0 ? ray.z : -ray.z) / a.y;
+    else uv = float2(ray.z > 0 ? ray.x : -ray.x, -ray.y) / a.z;
+    float2 f = frac((uv * .5 + .5) * size - .5);
+    return float4(1 - f.x, f.x, f.x, 1 - f.x) * float4(f.y, f.y, 1 - f.y, 1 - f.y);
+}
+
+float LampPCSS(TextureCubeArray<float> maps, SamplerState pointSampler, SamplerComparisonState compare,
+    float3 direction, float3 tangent, float3 bitangent, float layer, float reference,
+    float along, float nearPlane, float farPlane, float spread, bool legacy, bool full)
+{
+    float result = 1;
+    if (spread <= 0)
+        result = maps.SampleCmpLevelZero(compare, float4(direction,layer), reference);
+    else
+    {
+        float searchRadius = legacy ? min(spread * 2 / along, .2) : min(spread * 20, 1) / along;
+        uint width, height, cubes;
+        maps.GetDimensions(width,height,cubes);
+        float weight = 0, sum = 0;
+        // Interpolate the blocker mask and its depth separately. Interpolating raw depths
+        // first would invent distant blockers at silhouettes. Include a central tap for wires.
+        int taps = full ? 9 : 4;
+        [loop] for (int i=0;i<taps;++i)
+        {
+            float2 offset = (full ? LAMP_SEARCH[i] : LAMP_QUAD[i & 3]) * searchRadius;
+            float3 ray = direction + tangent * offset.x + bitangent * offset.y;
+            float4 z = maps.GatherRed(pointSampler, float4(ray, layer));
+            float4 w = (z < reference) * LampWeights(ray, width);
+            float4 distances = nearPlane * farPlane / max(farPlane - z * (farPlane - nearPlane), 1e-6);
+            sum += dot(w, distances);
+            weight += dot(w, 1);
+        }
+        if (weight > 0)
+        {
+            float blocker = max(sum / weight, nearPlane);
+            float radius = legacy ? clamp(spread * (along - blocker) / (blocker * along), .0015, .15)
+                : max(min(spread * (along - blocker), 1) / along, .0015);
+            float lit = 0;
+            int count = full ? 16 : 4;
+            [loop] for (int j=0;j<count;++j)
+            {
+                float2 offset = (full ? POISSON[j] : LAMP_QUAD[j & 3]) * radius;
+                float3 ray = direction + tangent * offset.x + bitangent * offset.y;
+                lit += maps.SampleCmpLevelZero(compare, float4(ray, layer), reference);
+            }
+            result = lerp(1, lit / count, saturate(weight));
+        }
+    }
+    return result;
+}
+)";
 // the moving maps' faces, six for each of the nearest size's slots
 constexpr UINT MOVING_SLICES = SIZE_STARTS[1] * 6;
 constexpr UINT MAX_RECORDS = 4096;
@@ -366,7 +455,7 @@ struct MovingCaster
 struct LightTable
 {
     XMFLOAT4 Lights[MAX_LIGHTS];
-    // x the maps' near plane, z the shadow strength, w 1 while shadow colours are shown
+    // x the maps' near plane, y the moving face size, z the shadow strength, w 1 while shadow colours are shown
     XMFLOAT4 Params;
     XMFLOAT4 Softness;
     // x is 1 when the light's moving-object map has anything in it
@@ -900,9 +989,26 @@ static bool CreateInstancedObjects(ID3D11Device *dev)
         && CreateVertexShader(dev, INSTANCED_CASTER_SHADER, InstancedCasterShader);
 }
 
+static bool CreateMovingArray(ID3D11Device *dev, UINT size)
+{
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11ShaderResourceView> view;
+    ComPtr<ID3D11DepthStencilView> faces[MOVING_SLICES];
+    if (!CreateCubeArray(dev, size, SIZE_STARTS[1], texture, faces, view))
+        return false;
+    MovingTexture = std::move(texture);
+    MovingView = std::move(view);
+    for (UINT i=0; i<MOVING_SLICES; ++i)
+        MovingFaceViews[i] = std::move(faces[i]);
+    MOVING_FACE_SIZE = size;
+    return true;
+}
+
 static bool CreateMovingObjects(ID3D11Device *dev)
 {
-    if (!CreateCubeArray(dev, MOVING_FACE_SIZE, SIZE_STARTS[1], MovingTexture, MovingFaceViews, MovingView))
+    // One 96-slice D32 array. Release a partial allocation before attempting the smaller size.
+    // Never publish a mixture of two allocations or retain a failed 384 MiB resource.
+    if (!CreateMovingArray(dev, PREFERRED_MOVING_FACE_SIZE) && !CreateMovingArray(dev, FALLBACK_MOVING_FACE_SIZE))
         return false;
 
     D3D11_BUFFER_DESC worldDesc = { MAX_MOVING * 48, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0,
@@ -1034,6 +1140,7 @@ static void Reset()
     DrawState.Reset();
     ScissorStates.clear();
     MovingTexture.Reset();
+    MOVING_FACE_SIZE = PREFERRED_MOVING_FACE_SIZE;
     for (auto &view : MovingFaceViews)
         view.Reset();
     MovingView.Reset();
@@ -2209,6 +2316,8 @@ static void WriteState()
     WriteVector(file, CurrentFrame.Camera);
     fprintf(file, " (%d), next light key %llu, create failed %d\n", CurrentFrame.CameraKnown ? 1 : 0,
         static_cast<unsigned long long>(NextLightKey), CreateFailed ? 1 : 0);
+    fprintf(file, "moving lamp array %u x %u x %u, allocated %d\n",
+        MOVING_FACE_SIZE, MOVING_FACE_SIZE, MOVING_SLICES, MovingTexture ? 1 : 0);
     fprintf(file, "last second: %d frames, %d maps drawn, %d objects added, %d extra draws, %d moving draws (%d faces), "
         "%d lamp shader draws, %d static caster draws, %d lamp draws with no reach; moving maps instanced %d\n",
         FramesLastSecond, MapsDrawnLastSecond, CastersAddedLastSecond, ExtraDrawsLastSecond, MovingDrawsLastSecond,
@@ -3413,7 +3522,7 @@ static void DrawInstancedMoving(ID3D11DeviceContext1 *ctx, const std::vector<std
 
     ComPtr<ID3DDeviceContextState> previous;
     ctx->SwapDeviceContextState(DrawState.Get(), &previous);
-    const D3D11_VIEWPORT viewport = { 0, 0, MOVING_FACE_SIZE, MOVING_FACE_SIZE, 0, 1 };
+    const D3D11_VIEWPORT viewport = { 0, 0, float(MOVING_FACE_SIZE), float(MOVING_FACE_SIZE), 0, 1 };
     ctx->RSSetViewports(1, &viewport);
     ctx->RSSetState(CasterRasterizer.Get());
     ctx->OMSetDepthStencilState(CasterDepth.Get(), 0);
@@ -3547,7 +3656,7 @@ static void DrawMovingMaps(ID3D11DeviceContext1 *ctx)
         {
             ctx->SwapDeviceContextState(DrawState.Get(), &previous);
             swapped = true;
-            const D3D11_VIEWPORT viewport = { 0, 0, MOVING_FACE_SIZE, MOVING_FACE_SIZE, 0, 1 };
+            const D3D11_VIEWPORT viewport = { 0, 0, float(MOVING_FACE_SIZE), float(MOVING_FACE_SIZE), 0, 1 };
             ctx->RSSetViewports(1, &viewport);
             ctx->RSSetState(CasterRasterizer.Get());
             ctx->OMSetDepthStencilState(CasterDepth.Get(), 0);
@@ -3618,7 +3727,7 @@ static void UploadLightTable(ID3D11DeviceContext *ctx)
         table.Lights[slot] = { position.x, position.y, position.z, static_cast<float>(slot) };
         table.FarPlanes[slot] = { it->second.Radius, 0, 0, 0 };
     }
-    table.Params = { NEAR_PLANE, 0, Strength.load(), ShowColours.load() ? 1.0f : 0.0f };
+    table.Params = { NEAR_PLANE, float(MOVING_FACE_SIZE), Strength.load(), ShowColours.load() ? 1.0f : 0.0f };
     const bool legacy=LegacyPointSoftness.load();
     table.Softness = { PointSoftness.load() * (legacy?1.0f:sun_softness_settings::Spread), legacy?1.0f:0.0f, 0, 0 };
     for (int slot = 0; slot < MAX_LIGHTS; ++slot)

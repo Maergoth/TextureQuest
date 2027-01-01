@@ -71,6 +71,7 @@ constexpr uint32_t CLASS_SUN_PASS = 1 << 6;
 constexpr uint32_t CLASS_ADDITIVE_BLEND = 1 << 7;
 constexpr uint32_t CLASS_SOURCE_ALPHA_BLEND = 1 << 8;
 constexpr uint32_t CLASS_ALPHA_BLEND = 1 << 9;
+constexpr uint32_t CLASS_SCENE_COPY = 1 << 10;
 
 struct PipelineClass
 {
