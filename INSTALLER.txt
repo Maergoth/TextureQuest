@@ -1,4 +1,4 @@
-TextureQuest 1.13.38 — Windows x64
+TextureQuest 1.13.39 — Windows x64
 
 First setup
 
@@ -18,6 +18,9 @@ A fresh setup downloads about 32.65 GB and uses about 51.25 GB for textures.
 Leave extra room for temporary files. Keep your existing data folder.
 
 Updates and repairs
+
+The launcher clears temporary copies after a successful restart. It retries
+cleanup on startup and keeps recovery files if an update fails.
 
 Close EQ2 first. The same main button shows Update TextureQuest for launcher,
 graphics or texture updates. The launcher verifies the download, restarts
