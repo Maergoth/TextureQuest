@@ -4,6 +4,13 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.29 — Righteousness armor and Grindhoof
+
+- The Mistmoore Vanguard armor used for Righteousness has sharper raised trim and reflections. The new detail maps are 2048 × 2048 for surface direction and 1024 × 1024 for gloss. Items sharing the same surfaces also receive these changes.
+- The Kunark monster rhino has a closer color match across its neck and a restored fold behind its ear.
+- Texture pack 1.3.4 adds four downloads totaling 14.16 MB on top of 1.3.3. The launcher rebuilds the armor maps from new detail levels and your original game data.
+- Close EQ2, apply the app update, then verify or update textures and finish the upgrade if prompted.
+
 ## 1.13.28 — Veeshan’s Peak dirt and paving
 
 - Texture pack 1.3.3 restores the original tones of the rippled dirt and decorative paving while retaining fine surface detail. This reduces the contrast that made the small checker pattern stand out where the two surfaces meet.

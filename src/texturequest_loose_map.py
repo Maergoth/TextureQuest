@@ -7,6 +7,7 @@ import hashlib
 from pathlib import Path
 import struct
 import xxhash
+import texturequest_materials as materials
 from texture_swapper import core
 import texturequest_graphics_catalog as catalog
 import texturequest_graphics_vpk as vpk
@@ -107,6 +108,9 @@ def build(game, index, selected, aliases, object_root, digest, progress=lambda _
                     matched_native.add(key)
                     continue
                 target = choices[key]
+                if target.get('profile') in (materials.NORMAL, materials.GLOSS):
+                    materials.validate(target)
+                    layout, pixels = materials.upload(layout, pixels)
                 obj = objects_by_sha[target['object_sha256']]
                 target_layout = target['target']['layout']
                 if target_layout[3:] != list(layout)[3:] or target_layout[2] < layout[2]:

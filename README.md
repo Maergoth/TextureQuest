@@ -18,7 +18,13 @@
 
 TextureQuest is a community texture pack for **EverQuest II Origins**. Its aim is to retain the game's original style, recognizable designs and art direction while bringing out the detail in armor, creatures, signs, buildings and terrain.
 
-AI-assisted upscaling adds finer surface detail while keeping the familiar look of Norrath. The pack includes **24,694 textures**, mostly at **1K or 2K**, with selected large creatures and heavily stretched surfaces at **4K**. It covers equipment, characters, creatures and environments. The texture pack keeps the game's models and animations; optional Graphical Effects below change lighting. Some fine detail is newly generated, and results vary by texture.
+AI-assisted upscaling adds finer surface detail while keeping the familiar look of Norrath. The pack includes **24,696 textures**, mostly at **1K or 2K**, with selected large creatures and heavily stretched surfaces at **4K**. It covers equipment, characters, creatures and environments. The texture pack keeps the game's models and animations; optional Graphical Effects below change lighting. Some fine detail is newly generated, and results vary by texture.
+
+## 1.13.29 Righteousness and Grindhoof
+
+Texture pack **1.3.4** sharpens the raised ribs and trim on the Righteousness armor and matches the head and body colors on Kunark rhinos. Other items using the same textures receive these changes too. Existing 1.3.3 installs need four texture downloads totaling 14.16 MB.
+
+Close EQ2, choose **Get app update**, then select **Verify / Update textures** or **Finish upgrade** after the launcher restarts. [Changelog](CHANGELOG.md)
 
 ## 1.13.28 Veeshan’s Peak floor update
 

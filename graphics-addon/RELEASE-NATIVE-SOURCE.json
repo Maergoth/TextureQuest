@@ -1,14 +1,14 @@
 {
-  "revision": "TextureQuest 1.13.23 idle hook overhead",
+  "revision": "TextureQuest 1.13.29 armor material uploads",
   "native_release_asset": {
-    "bytes": 479744,
-    "sha256": "5d446b91694ecb781d00b007603eea9e23a867d26b94a1dd9b5120d9829c07b5"
+    "bytes": 483328,
+    "sha256": "66cf12aeb49937fbe800577b664cb6ef122a5d2ac864ddce91f6172737d460b6"
   },
   "actual_compiled_files": [
     {
       "name": "addon.cpp",
-      "bytes": 50807,
-      "sha256": "752c0d528602aabc979ee5b348c32cec2738b923f09075fc9fe2402121380898"
+      "bytes": 52707,
+      "sha256": "0ff51b953c49566b6055fd4cad38165b52266217420f77a195edcc563c8af26e"
     },
     {
       "name": "aio_controller.hpp",
@@ -186,231 +186,14 @@
       "sha256": "710b520939b840fabc8019e74b6a771f370288534d7f758b8746df418ff18f84"
     },
     {
+      "name": "material_upload.hpp",
+      "bytes": 2578,
+      "sha256": "f2e1b2ec0bd12e87fc4d76f31136ec33976f3e5230d1feb98abdfbdd360892bd"
+    },
+    {
       "name": "renderer_binding_probe.hpp",
       "bytes": 13866,
       "sha256": "157e26ba1eca12e9e104871374f21003baf732304a8389837360a77b68a8c6ec"
-    },
-    {
-      "name": "shortcut.hpp",
-      "bytes": 3371,
-      "sha256": "808cf183f136c5826a32631251116bf9127f53ad6f19752149086f3fcb1591da"
-    },
-    {
-      "name": "stock_copies.hpp",
-      "bytes": 1702,
-      "sha256": "2a83374832d8566e10091582e28e4dba23340cf02bf7d3ea3c9c197084d6d951"
-    },
-    {
-      "name": "stock_paks.hpp",
-      "bytes": 5461,
-      "sha256": "24897839fa717e15a8f0b9e8f4726cec7c6b70959fffd1f1ba957f7c96a3f510"
-    },
-    {
-      "name": "texture_map.hpp",
-      "bytes": 7687,
-      "sha256": "0cd97abf790f16fd715cf1b53effa2e9b98083b155fc23d75ea6b3fa8a538b5e"
-    },
-    {
-      "name": "texturequest_aio_api.h",
-      "bytes": 3715,
-      "sha256": "6c861849ccabd7783edf2fedd2a8d7f4f6b754ff6cdefa7fa173c289045aac04"
-    },
-    {
-      "name": "world_graphics_api.hpp",
-      "bytes": 1821,
-      "sha256": "9bcf2e9600dda21bb65050e75711f33a69973da426a4d1d7825a41acb27abc59"
-    },
-    {
-      "name": "world_graphics_controller.hpp",
-      "bytes": 2659,
-      "sha256": "6f58bca9f972a8c30bde524de1c2f812b1e6e9354d69c3a6a70423a85d54142d"
-    }
-  ],
-  "already_in_app_source": [
-    {
-      "name": "addon.cpp",
-      "bytes": 49063,
-      "sha256": "d8a7ab6461221da688960366c8e985fbc9e2bedda6cf625b2a30f2fc799a6da7"
-    },
-    {
-      "name": "aio_controller.hpp",
-      "bytes": 3300,
-      "sha256": "7c7e243c2be32fedaba510e17b6a5ba29bb83b35a3b2bbd1c20716d873061875"
-    },
-    {
-      "name": "config.hpp",
-      "bytes": 5194,
-      "sha256": "b72a2330d8a5843bcbd393cd33f1d363c8bb2fb89fdbbebb9fe8b34f34938d0f"
-    },
-    {
-      "name": "dds_reader.hpp",
-      "bytes": 5030,
-      "sha256": "93d202aa9f8ae96aa69962fca0620773f9c8b1f71eef43a862fedff7d5e6b4da"
-    },
-    {
-      "name": "deps/imgui/imconfig.h",
-      "bytes": 12289,
-      "sha256": "fb8e32b9af9aa7dad5ec5c5bc862537f5624cb39a814e6d3b36b4629a50b6599"
-    },
-    {
-      "name": "deps/imgui/imgui.h",
-      "bytes": 454459,
-      "sha256": "2ca314d19c7e1ea85687a9c1e37079e0cc823939a551b3e6b2453ff0af9fbf13"
-    },
-    {
-      "name": "deps/libdeflate/common_defs.h",
-      "bytes": 22563,
-      "sha256": "e8703768ba784f12e0563010a72594b0b933afd3591f94b7181bd19a707ed6b8"
-    },
-    {
-      "name": "deps/libdeflate/lib/adler32.c",
-      "bytes": 5295,
-      "sha256": "c9f74c5195ceede1fcd34ea9d8afa50dfcf1bb6ebb4881e3c4baf75852a13dfd"
-    },
-    {
-      "name": "deps/libdeflate/lib/cpu_features_common.h",
-      "bytes": 2881,
-      "sha256": "d5c0bbbebbd530e7b670763de6dee6fe5d9d8efbe162e61011445ab6bc8c2126"
-    },
-    {
-      "name": "deps/libdeflate/lib/decompress_template.h",
-      "bytes": 25825,
-      "sha256": "213e04d4f43a008cdc5eee6de6b451c2b21f9b4e6328da6a8bac5990468bdecd"
-    },
-    {
-      "name": "deps/libdeflate/lib/deflate_constants.h",
-      "bytes": 1803,
-      "sha256": "1b4c2ff83f20e0c40bde9538342fadbc3f167a58151b3f806b27af1dfa859ecd"
-    },
-    {
-      "name": "deps/libdeflate/lib/deflate_decompress.c",
-      "bytes": 50505,
-      "sha256": "65b5d6b256b558a719b101a4f5966948fdab744d9da541447606978459b58750"
-    },
-    {
-      "name": "deps/libdeflate/lib/lib_common.h",
-      "bytes": 3730,
-      "sha256": "68f7b8ffb8817c4c5a13b2da8901d8fba0fad1a1b7710c425008ee4b87fee5a0"
-    },
-    {
-      "name": "deps/libdeflate/lib/utils.c",
-      "bytes": 3566,
-      "sha256": "a44869b770b11cc61ff05b0e41ded4cfffa15bb9d3d401e20c9592a861208458"
-    },
-    {
-      "name": "deps/libdeflate/lib/x86/adler32_impl.h",
-      "bytes": 5062,
-      "sha256": "a58bfae04a85c4b10df9306333e0400474ab03b1623daffcc1c842dcdc8f3ba5"
-    },
-    {
-      "name": "deps/libdeflate/lib/x86/adler32_template.h",
-      "bytes": 18042,
-      "sha256": "ddb3044ca776924614c5b7dee9261de3320b1d65bc32a5d6c9c36b3fd24963c5"
-    },
-    {
-      "name": "deps/libdeflate/lib/x86/cpu_features.c",
-      "bytes": 6584,
-      "sha256": "7ba7e4872b961b1b4ab455c47235586fdde89f399a4e710159f63cf38f3e1720"
-    },
-    {
-      "name": "deps/libdeflate/lib/x86/cpu_features.h",
-      "bytes": 5875,
-      "sha256": "93ed737b24f6ca5c7a6e21074670bb0826e8fcf96594d09119178adacb5ddaaf"
-    },
-    {
-      "name": "deps/libdeflate/lib/x86/decompress_impl.h",
-      "bytes": 2247,
-      "sha256": "e069fcf1b888373d7594ab07ba878b6d95b5c16389a7b5aa6f1b504d9a3f030c"
-    },
-    {
-      "name": "deps/libdeflate/lib/zlib_constants.h",
-      "bytes": 509,
-      "sha256": "432f156686170e04e87e5ba82ddee4a47ab69c4632af789ec640cd97ea926a67"
-    },
-    {
-      "name": "deps/libdeflate/lib/zlib_decompress.c",
-      "bytes": 3242,
-      "sha256": "311d1e33216d27c61d8f3418d078c54537eae30606fc07c2d7b9cbcdd4780aff"
-    },
-    {
-      "name": "deps/libdeflate/libdeflate.h",
-      "bytes": 17509,
-      "sha256": "c4897260a3c4dbb5d2d89e77965b2a8f01628f0ff5627d4c5ab9747080adea89"
-    },
-    {
-      "name": "deps/reshade/include/reshade.hpp",
-      "bytes": 19843,
-      "sha256": "d86932721cb77e47b996da6bf3861b1a938a1bc843be04d1e0c5dd09133b7f43"
-    },
-    {
-      "name": "deps/reshade/include/reshade_api.hpp",
-      "bytes": 58876,
-      "sha256": "db19051ef285a7a1a3721f2711de973be8805d4ca39a38fbadade7fd22100a17"
-    },
-    {
-      "name": "deps/reshade/include/reshade_api_device.hpp",
-      "bytes": 89369,
-      "sha256": "8492cb9a4352ab9a25140828226a411be36c480c23d53d0fcc806a0515076212"
-    },
-    {
-      "name": "deps/reshade/include/reshade_api_format.hpp",
-      "bytes": 18738,
-      "sha256": "d5fcdf598a9adbd18db6ccd0d15133d08c4dfa4909ec8335f76edaf735ae39cf"
-    },
-    {
-      "name": "deps/reshade/include/reshade_api_pipeline.hpp",
-      "bytes": 50915,
-      "sha256": "2c592013e46e72c62119c0652786ac21c6536a29a1bad30973a6069d1d7f7351"
-    },
-    {
-      "name": "deps/reshade/include/reshade_api_resource.hpp",
-      "bytes": 29552,
-      "sha256": "cae6d40cbd37e314e5ce5fc2cd22e77d7042892284212972bd986ffabb96363e"
-    },
-    {
-      "name": "deps/reshade/include/reshade_events.hpp",
-      "bytes": 126479,
-      "sha256": "5b1f8b8144589712584cc8f2e8b6cf7c2aff05fc1c570b7867cfa1ee841296b7"
-    },
-    {
-      "name": "deps/reshade/include/reshade_overlay.hpp",
-      "bytes": 96000,
-      "sha256": "771f0cdde2dacd21cfe04664e1aaaddae43114a1abb51bb63af5645a88c217a6"
-    },
-    {
-      "name": "deps/xxhash/xxhash.h",
-      "bytes": 275557,
-      "sha256": "da96ca610ee67a648aeaf7ef409c4fd0cd71c3421eb9865b407f002af31917b8"
-    },
-    {
-      "name": "depth_demand_v1.hpp",
-      "bytes": 1174,
-      "sha256": "b9a671f78496c39ad32f0b0320860206f2c5218b632e245e9ad504223ce1dc3b"
-    },
-    {
-      "name": "dlss_controller.hpp",
-      "bytes": 8090,
-      "sha256": "95100b88c35441212b413032e38f1a1c23706d65b5de9e4b3afba454c94eb937"
-    },
-    {
-      "name": "effects_controller.hpp",
-      "bytes": 9912,
-      "sha256": "89efd340c5fbd9252700253efb95dc9d9972a70279eb4c5c6a015251804c3029"
-    },
-    {
-      "name": "fps_counter.hpp",
-      "bytes": 2608,
-      "sha256": "4a8e857fc0b6b45b511ffb264ee42fcaeea60ace70232e9065f6c0e4ce6dbe54"
-    },
-    {
-      "name": "layout.hpp",
-      "bytes": 1983,
-      "sha256": "710b520939b840fabc8019e74b6a771f370288534d7f758b8746df418ff18f84"
-    },
-    {
-      "name": "renderer_binding_probe.hpp",
-      "bytes": 13613,
-      "sha256": "41ae8691c0b9074346459504810a867bdeeb130aed599f9a330768fa3b7b1f5a"
     },
     {
       "name": "shortcut.hpp",
@@ -456,99 +239,30 @@
     "deps/libdeflate/lib/utils.c",
     "deps/libdeflate/lib/x86/cpu_features.c"
   ],
+  "integration_base_commit": "efb051d1c66b5800e2565003b57502f8abb2fadd",
   "build": {
     "exit_code": 0,
     "command": {
-      "bytes": 1425,
-      "sha256": "884a46580c7d52e8562969391a946c0526126f359b334322962ae8d00340cc47"
+      "bytes": 1061,
+      "sha256": "519214e179340a1ff49444a20b6078a50077da14b4c7907542bba1c70d976a7b"
     },
     "log": {
-      "bytes": 70430,
-      "sha256": "9b05f6f9a2c064ff5cd47237c463af978f00e0c894f799dd55176f8a4769b2b7"
-    },
-    "actual_showIncludes": true,
-    "warnings": 0,
-    "toolchain": "VS18 x64/MSVC14.50.35717",
-    "compilation_roster": "Explicit translation units plus project headers actually recorded by /showIncludes."
+      "bytes": 70268,
+      "sha256": "88e28e69d02355b1badb28b3f3ed29a270b69f08069da42c9a6d7d5b17d61d04"
+    }
   },
-  "cache_policy": {
-    "cache_owned_bytes": 67108864,
-    "entries": 16,
-    "oversize": "Uncached",
-    "immutable": "Previously admitted SHA-verified session bytes survive later disk mutation/deletion until eviction or a new reader",
-    "active_pins": "Thread handoff pins can temporarily retain evicted buffers beyond cache-owned bounds",
-    "admission": "Full SHA256, identity/link/reparse/length checks on disk admission; geometry and overflow-safe pixel range on every read"
-  },
-  "qualification": "Strict /W4 /WX core compilation with live preset adapter and menu refactor; no native shader/GPU benchmark or in-game performance claim from this core build.",
   "previous_release": {
-    "revision": "main004/controller003",
+    "revision": "TextureQuest 1.13.23 idle hook overhead",
     "native_release_asset": {
-      "bytes": 483328,
-      "sha256": "8b5864316030491f4e78e00a361db44c86dcf94a7a966c6694f74fadc02e9c19"
-    },
-    "author_handoff": {
-      "bytes": 4354,
-      "sha256": "10f280ad546f8e67d1cb0d1804dc52398ea73a0f43a12dc23fb9c8b2b17b58a0"
-    },
-    "historical_only": true
+      "bytes": 479744,
+      "sha256": "5d446b91694ecb781d00b007603eea9e23a867d26b94a1dd9b5120d9829c07b5"
+    }
   },
-  "integration_base_commit": "0a08af610cfd15c3cab3b365a182b88a671ff2b6",
-  "previous_evidence": {
-    "revision": "TextureQuest 1.13.15 public graphics controls/defaults",
-    "native_release_asset": {
-      "bytes": 475648,
-      "sha256": "26521272e3b27aff0362a28ea3957b006d5f6b4615eaa5fa6366abb6923db166"
-    },
-    "metadata": {
-      "bytes": 19628,
-      "sha256": "689ead5d5e968fa8434168bd98dd340b4a68ae65d5b5c87801c081f8768a2223"
-    },
-    "historical_only": true
-  },
-  "publication_note": "Built for requested public1.13.19 release. Metadata alone does not assert publication or game validation.",
-  "changes": [
-    "Show FPS, Frame Gen and Quality Presets at the top of the managed panel",
-    "Resolve additive ABI1 live preset query/apply and Advanced/Debug panel exports",
-    "Move neural controls to Advanced and all diagnostics to Debug",
-    "Remove experimental labels from managed controls; preserve FG/NR opt-ins and retired SR/Reflex behavior"
-  ],
+  "qualification": "MSVC /W4 /WX. Local DDS readback and lookup tests, including 4444 and BGRA. No live game validation.",
   "build_validation": {
     "strict_w4_wx": true,
     "warnings": 0,
-    "receipt": {
-      "path": "native-core-001/PROVENANCE.json",
-      "bytes": 7915,
-      "sha256": "e92410bc57933ab0100bff0e4ff5392bf939cef65227e512420a023c592f6e07"
-    },
     "actual_showIncludes": true,
-    "game_tested": false,
-    "menu_adapter": {
-      "checks": 38,
-      "failures": 0,
-      "receipt": {
-        "bytes": 163,
-        "sha256": "1531974043caf48c7428a10e8bc450b37463c388f7c53ced95d2b96195478202"
-      }
-    }
-  },
-  "release_1_13_21": {
-    "strict_native_build": {
-      "warnings": 0,
-      "actual_showIncludes": true,
-      "immutable_inputs": true
-    },
-    "scope": "Preset tooltip describes performance-only ownership.",
-    "game_validation": "Particle shadow motion approved in local 1.13.20; new preset/migration/filter changes have controlled validation, not new live-game approval.",
-    "hardware_benchmark": false
-  },
-  "release_1_13_23": {
-    "scope": "Skip proven idle work; rendering quality and budgets unchanged",
-    "strict_native_build": {
-      "warnings": 0,
-      "actual_showIncludes": true,
-      "immutable_inputs": true
-    },
-    "game_validated": false,
-    "hardware_benchmark": false
+    "game_validated": false
   }
 }
