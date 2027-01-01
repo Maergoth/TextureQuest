@@ -12,6 +12,34 @@ using Microsoft::WRL::ComPtr;
 static void Check(bool ok, const char* what) {
     if (!ok) throw std::runtime_error(what);
 }
+static void CheckGloss() {
+    // Exercise a complete chain, including an unaligned input, all 256 levels
+    // and the 4-pixel mip that falls through to the scalar path.
+    constexpr unsigned pixels = 16*16 + 8*8 + 4*4;
+    unsigned char raw[pixels*4+1], expected[pixels*4];
+    for (unsigned i=0; i<pixels; ++i) {
+        const int level = i%256;
+        std::memset(raw+1+i*4,level,4);
+        std::memset(expected+i*4,((level+8)/17)*17,4);
+    }
+    std::vector<unsigned char> packed;
+    Check(tq::PackGloss(raw+1,pixels*4,packed) && packed.size()==pixels*2,"pack gloss");
+    const tq::Subresource levels[] = {{packed.data(),32}, {packed.data()+512,16}, {packed.data()+640,8}};
+    const auto reference = XXH3_128bits(expected,sizeof(expected));
+    XXH128_hash_t key;
+    Check(tq::GlossKey({16,16,3,4},levels,key) && key.low64==reference.low64 &&
+          key.high64==reference.high64,"gloss fingerprint");
+    for (unsigned i=0; i<32; ++i) {
+        packed[i]^=1;
+        Check(!tq::GlossKey({16,16,3,4},levels,key),"invalid packed gloss");
+        packed[i]^=1;
+    }
+    for (unsigned i=1; i<=32; ++i) {
+        raw[i]^=1;
+        Check(!tq::PackGloss(raw+1,pixels*4,packed),"non-scalar gloss");
+        raw[i]^=1;
+    }
+}
 static void Bench(const std::wstring& path, const tq::TextureMap& map,
                   const std::vector<const tq::MapRow*>& route, bool legacyLimit) {
     tq::DDSReader reader(path, map, legacyLimit ? 64ull << 20 : tq::DDSReader::DefaultBytes,
@@ -34,6 +62,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc!=3) return 2;
     SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX);
     std::cout << std::unitbuf;
+    CheckGloss();
     std::ifstream file(argv[1],std::ios::binary);
     const std::vector<unsigned char> raw(std::istreambuf_iterator<char>(file),{});
     tq::TextureMap map;

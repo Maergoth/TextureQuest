@@ -12,11 +12,11 @@
     }
   },
   "permission": "Redistribution permission confirmed by the TextureQuest maintainer on 2026-11-02 in this project chat; upstream author was present in voice. This records that permission, not an invented open-source license. Dependency licenses remain separate.",
-  "revision": "TextureQuest 1.13.34",
-  "integration_base_commit": "6638e8d678aa58e0b0797a5b7e4b5d1d01234889",
+  "revision": "TextureQuest 1.13.35",
+  "integration_base_commit": "17853b8f66c10f2b1c5286b59d9dec5ab4d00950",
   "native_release_asset": {
-    "bytes": 1330688,
-    "sha256": "d9a80987db5d76e7cb586dfcba00e61524f4f766c7217675cd460aab1a638403"
+    "bytes": 1341952,
+    "sha256": "35335115efc71c922b1aae8b1dca6357021ee4d4bf7ec52c19c90a9db77b8c4a"
   },
   "compile_targets": [
     "addon.cpp"
@@ -28,18 +28,18 @@
       "sha256": "9d57cde0a809390368046392d581aa3030a5db093153130f9544032497339ebc"
     },
     "log": {
-      "bytes": 56828,
-      "sha256": "f7d90c2eedb7b605b124e6b6a3eb403ab245057e08e1f5a7c85593e663873ee5"
+      "bytes": 56471,
+      "sha256": "57036af9b502b9d4b219bebb516a28a9d8cd1380de02365b6332d5246f12e6ee"
     }
   },
   "previous_release": {
-    "revision": "TextureQuest 1.13.26 maximum particle radius default",
+    "revision": "TextureQuest 1.13.34",
     "native_release_asset": {
-      "bytes": 1289216,
-      "sha256": "63f493efa879b5d0ea2a5a45e00331da5ccfcad3a475a8206b9e3f66cf3faa0f"
+      "bytes": 1330688,
+      "sha256": "d9a80987db5d76e7cb586dfcba00e61524f4f766c7217675cd460aab1a638403"
     }
   },
-  "qualification": "Texture-only Low, 512/768/1024 moving shadows, batched clears, selectable scene AA, current-frame AO, sun and moving shadow stability, retained lighting, emissive fast path and sparse background diagnostics. WARP and hardware scene, shader, motion, fallback and integration tests. No live-zone guarantee.",
+  "qualification": "Batched particle shadow clears, pipeline classification cache and AO sector masking. Texture-only Low, 512/768/1024 moving shadows, batched clears, selectable scene AA, current-frame AO, sun and moving shadow stability, retained lighting, emissive fast path and sparse background diagnostics. WARP and hardware scene, shader, motion, fallback and integration tests. No live-zone guarantee.",
   "build_validation": {
     "strict_w4_wx": true,
     "warnings": 0,
@@ -54,8 +54,8 @@
     },
     {
       "name": "capture.hpp",
-      "bytes": 48469,
-      "sha256": "64c699c9ce0b62783e1e56e4849775e6f519fbbf8d03cc5dd521e8d1ddc9108e"
+      "bytes": 49491,
+      "sha256": "a6de995bebc3186c443c8428fec212cab3bc18a95e25096590e9d8af032788c3"
     },
     {
       "name": "deps/imgui/imconfig.h",
@@ -134,8 +134,8 @@
     },
     {
       "name": "light_buffer.hpp",
-      "bytes": 175906,
-      "sha256": "01c1f4bd4b2680aa046d00228ac367353012f9f154f77fec46eb273ffa0ac161"
+      "bytes": 176062,
+      "sha256": "5e058ce3206acedb5a5014b2611632a96b62b32102494a7f93890062b6a66dce"
     },
     {
       "name": "lighting_comparison.hpp",
@@ -199,8 +199,8 @@
     },
     {
       "name": "particle_moving_shadows.hpp",
-      "bytes": 12976,
-      "sha256": "970c0ec4b00846f9aedd509829180da197796eebb2b65dd6f0347f269a70975d"
+      "bytes": 13431,
+      "sha256": "0032928f1e766efd60f8b878ec237edf45be27bc4bd9cc1a95bbefbb55906bd1"
     },
     {
       "name": "particle_radius_settings.hpp",

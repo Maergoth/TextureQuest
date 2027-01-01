@@ -20,6 +20,12 @@ TextureQuest is a community texture pack for **EverQuest II Origins**. Its aim i
 
 The pack covers **40,978 texture names**, mostly at **1K or 2K**, with selected large creatures and heavily stretched surfaces at **4K**. Some names share the same texture. It covers equipment, characters, creatures and environments. The pack keeps the game's models and animations. Optional Graphical Effects below change lighting. Some fine detail is newly generated, and results vary by texture.
 
+## 1.13.35 Performance update
+
+Dense particle shadows, ambient occlusion and packed gloss maps take less work
+with the same quality settings. Keep your existing 1.3.6 textures. Close EQ2,
+choose **Get app update** in TextureQuest, then **Finish upgrade** if prompted.
+
 ## 1.13.34 Lighting and anti-aliasing
 
 **Low now keeps only the texture and material map replacements.** For added lighting, select Medium, High or Max under **Home → TextureQuest → Quality Presets**.

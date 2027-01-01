@@ -4,6 +4,13 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.35 — Faster particle shadows and texture loading
+
+- Clear moving shadows for groups of particle lights together. Small groups keep the original path. Light limits, shadow resolution and filtering are unchanged.
+- Reduce work in ambient occlusion and reuse shader information across repeated draws. The renderer refreshes that information when the game replaces a shader.
+- Recognize and prepare packed gloss maps faster during texture loading. The replacement bytes and texture pack are unchanged.
+- Low stays textures and material maps only. Keep your existing settings and 1.3.6 texture files. This update changes the graphics add-ons.
+
 ## 1.13.34 — Smoother edges, steadier shadows and faster lighting
 
 - **Low** is now textures and material maps only. It keeps native EQ2 lighting, shadows and filtering. Fresh installs and profiles matching the old stock Low settings get the new Low. Switching back to a higher preset restores interface smoothing and surface color preferences.

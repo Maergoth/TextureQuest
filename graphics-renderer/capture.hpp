@@ -90,9 +90,22 @@ struct PipelineClass
     bool SunDistanceClip = false;
 };
 
-// classified pipelines by handle; init_pipeline and destroy_pipeline can run on any thread, so every access holds
-// ClassLock. Draws read the bound pipelines' classes from VertexClass, PixelClass and BlendClass, looked up on bind.
-static std::mutex ClassLock;
+// Pipeline classification can run on any thread. Publish one generation per
+// locked update, including direct writes by the lamp and sun classifiers.
+// Destroying a handle also invalidates all cached copies before its reuse.
+struct ClassUpdateLock
+{
+    std::mutex Mutex;
+    std::atomic<uint64_t> Generation{1};
+
+    void lock() { Mutex.lock(); }
+    void unlock() noexcept
+    {
+        Generation.fetch_add(1, std::memory_order_release);
+        Mutex.unlock();
+    }
+};
+static ClassUpdateLock ClassLock;
 static std::unordered_map<uint64_t, PipelineClass> Classes;
 static PipelineClass VertexClass, PixelClass, BlendClass;
 
@@ -102,11 +115,31 @@ static void AddClass(uint64_t handle, uint32_t bits)
     Classes[handle].Bits |= bits;
 }
 
-// the caller holds ClassLock
+// The caller holds ClassLock for updates or its mutex for reads.
 static PipelineClass FindClass(uint64_t handle)
 {
     auto found = Classes.find(handle);
     return found == Classes.end() ? PipelineClass {} : found->second;
+}
+
+// A few shader and blend handles recur throughout a frame. Keep copies of
+// their classes (including misses), never pointers into the shared map.
+static PipelineClass BoundClass(uint64_t handle)
+{
+    struct Entry
+    {
+        uint64_t Handle, Generation;
+        PipelineClass Value;
+    };
+    static thread_local Entry entries[256]{};
+    const uint64_t key = handle >> 4;
+    Entry &entry = entries[(key ^ (key >> 8)) & 255];
+    if (entry.Handle == handle && entry.Generation == ClassLock.Generation.load(std::memory_order_acquire))
+        return entry.Value;
+
+    std::lock_guard guard(ClassLock.Mutex);
+    entry = {handle, ClassLock.Generation.load(std::memory_order_relaxed), FindClass(handle)};
+    return entry.Value;
 }
 
 static std::atomic<Phase> State = Phase::Idle;
@@ -196,7 +229,7 @@ static void RefreshBindings(ID3D11DeviceContext *ctx)
     VertexShader=reinterpret_cast<uintptr_t>(vs.Get());PixelShader=reinterpret_cast<uintptr_t>(ps.Get());
     BlendState=reinterpret_cast<uintptr_t>(blend.Get());DepthState=reinterpret_cast<uintptr_t>(depth.Get());
     {
-        std::lock_guard guard(ClassLock);
+        std::lock_guard guard(ClassLock.Mutex);
         VertexClass=FindClass(VertexShader);PixelClass=FindClass(PixelShader);BlendClass=FindClass(BlendState);
     }
 }
@@ -868,8 +901,7 @@ static void OnBindPipeline(command_list *, pipeline_stage stages, pipeline handl
     if ((stages & (pipeline_stage::vertex_shader | pipeline_stage::pixel_shader | pipeline_stage::output_merger)) == 0)
         return;
 
-    std::lock_guard guard(ClassLock);
-    const PipelineClass found = FindClass(handle.handle);
+    const PipelineClass found = BoundClass(handle.handle);
     if ((stages & pipeline_stage::vertex_shader) != 0)
         VertexClass = found;
     if ((stages & pipeline_stage::pixel_shader) != 0)
