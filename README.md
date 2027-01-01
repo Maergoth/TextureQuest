@@ -16,7 +16,7 @@ Keep EQ2’s original lighting or add new lights, shadows and anti-aliasing.
 
 </div>
 
-[windows-installer]: https://github.com/Maergoth/TextureQuest/releases/download/v1.13.38/TextureQuest-Installer-1.13.38-windows-x64.zip
+[windows-installer]: https://github.com/Maergoth/TextureQuest/releases/download/v1.13.39/TextureQuest-Installer-1.13.39-windows-x64.zip
 
 ## Download and install
 
