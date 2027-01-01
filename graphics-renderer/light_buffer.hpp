@@ -1285,7 +1285,7 @@ static ComPtr<ID3D11RenderTargetView> HalfSunShadowTarget;
 // the game's sun shadow cascade maps, in SUN_SHADERS order. Indoors the game stops drawing casters into them, so the
 // sun's shadow vanishes at once as the player's character walks into a building and comes back at once outside. The
 // add-on copies each map, with its pass's cascade rows, on frames the game draws about as many casters into it as it
-// has lately, and fades between the copy and the game's shadow
+// has lately. Only a transition with no native casters uses the saved maps.
 struct CascadeMap
 {
     // the map, compared only, and the frame it was first seen on
@@ -1316,10 +1316,8 @@ constexpr const char *KEPT_PASS_SNAPSHOTS[SUN_SHADER_COUNT][2] = {
 constexpr UINT CASCADE_MAP_SLOT = 2;
 // the time constant of the fade between the sun's shadow and none, in seconds
 constexpr float INDOOR_EASE_SECONDS = 1.0f;
-// the time constant a map's caster draw level follows its draws with, in seconds. A frame with fewer than FULL_SHARE
-// of that level counts as one without the sun's shadow: on the way in the game draws only a few casters for some frames
-// before it draws none, and copying those would keep a nearly empty map. A slow fall moves the level down with it; frames
-// with no casters leave it as it is, so after a quick trip indoors a doorway frame is still not taken as full
+// A low draw count limits what can be saved for an indoor fade. Turning toward a wall also
+// lowers it, so never use that statistic to replace an active outdoor map.
 constexpr float DRAW_LEVEL_SECONDS = 2.0f;
 constexpr float FULL_SHARE = 0.5f;
 // the share of the sun's shadow drawn, easing toward 1 while the game draws its usual casters and toward 0 while it does
@@ -1709,12 +1707,16 @@ static bool IsScreenSized(ID3D11Resource *resource, D3D11_TEXTURE2D_DESC &desc)
         && desc.SampleDesc.Count == 1 && desc.ArraySize == 1 && desc.MipLevels == 1;
 }
 
-// the full-resolution pixels across each texel of the occlusion and soft sun shadow passes, which run at the screen's
-// height up to 1440 lines and at 1440 lines above it, so a larger screen never gets less detail
+// The occlusion pass and the fallback for very large shadow targets use at most 1440 lines.
 static float FindReducedScale(UINT height)
 {
     constexpr UINT MOST_LINES = 1440;
     return height > MOST_LINES ? static_cast<float>(height) / MOST_LINES : 1.0f;
+}
+
+static float FindSunScale(UINT width, UINT height)
+{
+    return uint64_t(width) * height <= 3840ull * 2160 ? 1.0f : FindReducedScale(height);
 }
 
 // the texels across a reduced-resolution texture for this many full-resolution pixels
@@ -2635,6 +2637,36 @@ static bool IsFull(const CascadeMap &map)
     return map.Draws > 0 && map.Draws >= FULL_SHARE * map.DrawLevel;
 }
 
+// Each sun pass subtracts light independently. Mixing a saved projection with a
+// live one can make two passes subtract the same square, or leave a bright gap.
+// Use the game's complete set as long as ANY cascade is being drawn. A first
+// encounter has no trustworthy count because the caster draws preceded discovery.
+static bool CanFadeSavedSun()
+{
+    if (!SmoothIndoorTransition || SunShadowTarget != 0 || SunShadowShare <= 0.001f)
+        return false;
+    for (const auto &part : CascadeMaps)
+        if (!part.Resource || part.SeenFrame == SunFrame || part.Draws || !part.RowsKnown || !part.CopyView)
+            return false;
+    return true;
+}
+
+// Copies are staggered across frames. Share a single set of bounds in all three
+// passes, using exactly the projection saved with each texture for its four rows.
+static void RestoreSunRows(XMFLOAT4 *rows, const XMFLOAT3 &camera)
+{
+    for (size_t i = 0; i < std::size(CascadeMaps); ++i)
+    {
+        const auto &part = CascadeMaps[i];
+        for (size_t row = 4 * i; row < 4 * i + 4; ++row)
+        {
+            const XMFLOAT4 &saved = part.Rows[row];
+            rows[row] = { saved.x, saved.y, saved.z, saved.w + saved.x * (camera.x - part.RowsCamera.x)
+                + saved.y * (camera.y - part.RowsCamera.y) + saved.z * (camera.z - part.RowsCamera.z) };
+        }
+    }
+}
+
 // copies one of the game's textures with one level into copy, made again to match it, with a view like the game's
 static bool CopyGameTexture(ID3D11DeviceContext *ctx, ID3D11Resource *resource, ID3D11ShaderResourceView *view,
     ComPtr<ID3D11Texture2D> &copy, ComPtr<ID3D11ShaderResourceView> &copyView)
@@ -2771,7 +2803,16 @@ static bool EaseSunShadow(ID3D11DeviceContext *ctx, ComPtr<ID3D11ShaderResourceV
     D3D11_BUFFER_DESC desc;
     constants->GetDesc(&desc);
     const UINT start = firstConstant * 16;
-    const bool keptRows = !full && map.RowsKnown && map.CopyView && SmoothIndoorTransition && SunShadowShare > 0.001f;
+    // Prepare receivers before modifying constants. A missing depth view must
+    // leave the native projections paired with the native maps.
+    bool keptRows = false;
+    if (CanFadeSavedSun())
+    {
+        ComPtr<ID3D11ShaderResourceView> receiver, facing;
+        ctx->PSGetShaderResources(RECEIVER_DEPTH_SLOT, 1, &receiver);
+        ctx->PSGetShaderResources(FACING_SLOT, 1, &facing);
+        keptRows = BuildReceiverDepth(ctx, receiver.Get(), facing.Get(), camera);
+    }
     D3D11_MAPPED_SUBRESOURCE mapped;
     if (desc.Usage != D3D11_USAGE_DYNAMIC || !sun_state_policy::Window(firstConstant,constantCount,desc.ByteWidth,0,20)
         || FAILED(ctx->Map(constants.Get(), 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped)))
@@ -2779,8 +2820,7 @@ static bool EaseSunShadow(ID3D11DeviceContext *ctx, ComPtr<ID3D11ShaderResourceV
 
     auto *rows = reinterpret_cast<XMFLOAT4 *>(static_cast<uint8_t *>(mapped.pData) + start);
     bool copied = false;
-    // ponytail: one map copied a frame in turn keeps the copy cost to one map's size; a copy up to two frames old is
-    // kept at the start of the fade
+    // Keep the normal copy budget at one map per frame.
     if (full && SmoothIndoorTransition
         && (SunFrame % SUN_SHADER_COUNT == static_cast<uint64_t>(cascade) || !map.RowsKnown))
     {
@@ -2806,12 +2846,7 @@ static bool EaseSunShadow(ID3D11DeviceContext *ctx, ComPtr<ID3D11ShaderResourceV
     }
     // the rows take camera-relative positions, so a camera that has moved since moves the kept map by as much
     if (keptRows)
-        for (UINT row = 0; row < std::size(map.Rows); ++row)
-        {
-            const XMFLOAT4 &kept = map.Rows[row];
-            rows[row] = { kept.x, kept.y, kept.z, kept.w + kept.x * (camera.x - map.RowsCamera.x)
-                + kept.y * (camera.y - map.RowsCamera.y) + kept.z * (camera.z - map.RowsCamera.z) };
-        }
+        RestoreSunRows(rows, camera);
     const float gameStrength = rows[19].x;
     // every pass is drawn at the share, kept or not, so a pass that switches between the game's map and the copy keeps
     // its strength
@@ -2840,9 +2875,6 @@ static bool EaseSunShadow(ID3D11DeviceContext *ctx, ComPtr<ID3D11ShaderResourceV
     ComPtr<ID3D11ShaderResourceView> receiverView, facingView;
     ctx->PSGetShaderResources(RECEIVER_DEPTH_SLOT, 1, &receiverView);
     ctx->PSGetShaderResources(FACING_SLOT, 1, &facingView);
-    if (!BuildReceiverDepth(ctx, receiverView.Get(), facingView.Get(), camera))
-        return false;
-
     gameMap = mapView;
     gameReceivers = receiverView;
     gameFacing = facingView;
@@ -2939,7 +2971,7 @@ static bool BuildScaled(ID3D11DeviceContext1 *ctx, ID3D11ShaderResourceView *ima
 // makes HalfSunShadow the screen's size at the reduced resolution, rounded up
 static bool PrepareHalfSunShadow(ID3D11DeviceContext *ctx)
 {
-    const float scale = FindReducedScale(shadowmaps::ScreenHeight);
+    const float scale = FindSunScale(shadowmaps::ScreenWidth, shadowmaps::ScreenHeight);
     const UINT width = FindReducedSize(shadowmaps::ScreenWidth, scale);
     const UINT height = FindReducedSize(shadowmaps::ScreenHeight, scale);
     D3D11_TEXTURE2D_DESC desc = {};
@@ -3062,8 +3094,9 @@ static bool DrawSunPass(command_list *cmd, uint32_t vertices, uint32_t instances
     ComPtr<ID3D11PixelShader> gameShader;
     ComPtr<ID3D11Buffer> gameBuffer;
     UINT gameFirst = 0, gameCount = 0;
-    // up to 1440 lines the soft shadow is found at full resolution in the pass itself
-    const float scale = FindReducedScale(shadowmaps::ScreenHeight);
+    // A second, fractional pixel grid causes edges to crawl during a pan. Evaluate
+    // sun visibility at the receiver pixel through 4K, without changing AO resolution.
+    const float scale = FindSunScale(shadowmaps::ScreenWidth, shadowmaps::ScreenHeight);
     const bool half = soften && scale > 1 && PrepareHalfSunShadow(ctx.Get());
     if (soften)
     {
@@ -3093,8 +3126,15 @@ static bool DrawSunPass(command_list *cmd, uint32_t vertices, uint32_t instances
     cmd->draw(vertices, instances, firstVertex, firstInstance);
     StopTimer(ctx.Get(), SunTimer);
     if (soften && capture::State == capture::Phase::Capturing && capture::Log)
+    {
         fprintf(capture::Log, "  sun shadow filtered: cascade %d, softness %.3f, scale %.3f, centred %d, distance clip %d\n",
             pass.Replacement, softness, half ? scale : 1.0f, pass.CenteredFilter ? 1 : 0, pass.DistanceClip ? 1 : 0);
+        // Normal light-buffer snapshots precede sunlight. The near pass is last
+        // in the captured EQ2 sequences. Retain that result on explicit captures.
+        ComPtr<ID3D11Texture2D> target;
+        if (pass.Replacement == 0 && CurrentTarget && SUCCEEDED(CurrentTarget->QueryInterface(IID_PPV_ARGS(&target))))
+            capture::AddSnapshot(ctx.Get(), target.Get(), "after-near-sun");
+    }
     if (half)
     {
         ID3D11ShaderResourceView *original = gameHalfView.Get();

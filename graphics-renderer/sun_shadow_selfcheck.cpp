@@ -395,6 +395,62 @@ static std::vector<Pixel> RenderSoft(Test &t, int tier, const Test::Rows &rows, 
 // A uniform receiver must stay evenly lit or shadowed as the camera follows the player.
 // Fit the entire inner square and its transitions in one draw. Sum all three additive shadow
 // contributions, including the nominally inactive cascade, to catch both leaks and double darkening.
+// A fast camera turn can drop a single cascade's draw count below its recent
+// average. An old view must never override any part of that outdoor frame.
+static void TurnAndFade(Test &t)
+{
+    using namespace lightbuffer;
+    if (FindSunScale(3840, 2054) != 1 || FindSunScale(3840, 2160) != 1 ||
+        FindSunScale(7680, 4320) <= 1 || FindReducedScale(2054) <= 1)
+        throw std::runtime_error("independent sun resolution");
+    const auto saved = t.Texture(1, std::vector<Pixel>(1));
+    ComPtr<ID3D11Resource> resource;
+    saved->GetResource(&resource);
+    SmoothIndoorTransition = true;
+    SunFrame = 101;
+    SunShadowTarget = 0;
+    SunShadowShare = .75f;
+    for (size_t i = 0; i < std::size(CascadeMaps); ++i)
+    {
+        auto &part = CascadeMaps[i];
+        part = {};
+        part.Resource = resource.Get();
+        part.SeenFrame = 50;
+        part.DrawLevel = 48;
+        part.CopyView = saved;
+        part.RowsKnown = true;
+        part.RowsCamera = {10 + float(i), 0, 4};
+        for (size_t row = 0; row < 12; ++row)
+            part.Rows[row] = {1, 2, 3, row / 4 == i ? float(row) : 1000.f};
+    }
+    for (int mask = 1; mask < 8; ++mask)
+    {
+        for (int i = 0; i < 3; ++i)
+            CascadeMaps[i].Draws = (mask & (1 << i)) ? 1 : 0;
+        if (CanFadeSavedSun())
+            throw std::runtime_error("mixed native and saved sun");
+    }
+    for (auto &part : CascadeMaps)
+        part.Draws = 0;
+    if (!CanFadeSavedSun())
+        throw std::runtime_error("lost indoor fade");
+    XMFLOAT4 rows[13]{};
+    rows[12].x = 70;
+    RestoreSunRows(rows, {15, 1, 3});
+    for (int row = 0; row < 12; ++row)
+        if (rows[row].w != float(row + 4 - row / 4) || rows[12].x != 70)
+            throw std::runtime_error("staggered map projection mismatch");
+    CascadeMaps[1].SeenFrame = SunFrame;
+    if (CanFadeSavedSun())
+        throw std::runtime_error("new map accepted");
+    CascadeMaps[1].SeenFrame = 50;
+    CascadeMaps[2].CopyView.Reset();
+    if (CanFadeSavedSun())
+        throw std::runtime_error("incomplete retained set");
+    ResetSunHistory();
+    std::puts("PASS fast turns, matched projections, indoor fade and direct 4K sun");
+}
+
 static void Cascades(Test &t)
 {
     constexpr float spans[] = {15, 80, 275};
@@ -598,6 +654,7 @@ int wmain(int argc, wchar_t **argv)
         sun_test::Check(device, argv[1]);
         sun_test::Motion(device, argv[1]);
         sun_test::Cascades(device);
+        sun_test::TurnAndFade(device);
         lightbuffer::OnDestroyDevice(nullptr);
         std::puts("PASS sun shader comparison");
     }
