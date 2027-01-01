@@ -8,8 +8,8 @@
   "files": [
     {
       "name": "TextureQuest.addon64",
-      "bytes": 483328,
-      "sha256": "66cf12aeb49937fbe800577b664cb6ef122a5d2ac864ddce91f6172737d460b6"
+      "bytes": 483840,
+      "sha256": "d853a0f62995b2004ac7c70d12f8646888d63764e93260aefa1e847557967053"
     },
     {
       "name": "ReShade64.dll",

@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from texture_swapper import core
 from texturequest_latest import version_number
 import texturequest_materials as materials
+import texturequest_material_1k as one
 from texturequest_dds_source import REPOSITORY, need, validate_pin
 
 FORMAT = 'texturequest-generated-channels-overlay-v1'
@@ -28,7 +29,19 @@ def validate_descriptor(source):
     for chunk in inherited:
         tag = chunk['url'].rsplit('/', 2)[-2][1:]
         need(base_version < version_number(tag) < version, 'Invalid inherited channel release')
-    chunks = [*base['chunks'], *inherited, *source['chunks']]
+    grouped = source.get('material_chunks', [])
+    need(isinstance(grouped, list) and len(grouped) <= 900, 'Invalid material inventory')
+    if grouped:
+        need(version_number(source['minimum_app_version']) >= version_number(one.MIN_APP),
+             'The material release requires a newer launcher')
+    for chunk in grouped:
+        validate_pin(chunk, 2 * 1024**3, r'channels-\d{3}-[a-f0-9]{12}\.zip')
+        tag = chunk['url'].rsplit('/', 2)[-2][1:]
+        need(base_version < version_number(tag) <= version and
+             chunk['name'].endswith('-' + chunk['sha256'][:12] + '.zip') and
+             type(chunk['objects']) is int and 0 < chunk['objects'] <= 512, 'Invalid material part')
+    need(sum(p['bytes'] for p in grouped)==source.get('material_download_bytes',0),'Material download bytes differ')
+    chunks = [*base['chunks'], *inherited, *source['chunks'], *grouped]
     need(len({c['name'] for c in chunks}) == len(chunks), 'Duplicate transport filename')
     need(type(source['full_download_bytes']) is int and source['full_download_bytes'] > 0,
          'Invalid full download size')
@@ -86,6 +99,26 @@ def materialize(source, delta, base, choices, validate_index):
     for chunk in patch_chunks:
         need(len(physical[chunk]) == 1, 'Repair ZIP membership differs')
 
+    grouped = source.get('material_chunks', [])
+    bulk = delta.get('materials', [])
+    shared = delta.get('material_aliases', [])
+    need(isinstance(bulk, list) and isinstance(shared, list) and bool(bulk)==bool(grouped)==bool(shared),
+         'Material inventory differs')
+    if grouped:
+        one.approve(bulk, shared)
+        names = {chunk['name'] for chunk in grouped}
+        for row in bulk:
+            one.validate(row)
+            key = row['id']
+            need(key not in recipes and key not in existing_ids, 'Duplicate material binding')
+            payload = row['payload']
+            need(payload['chunk'] in names and known_files.setdefault(payload['sha256'],payload)==payload,
+                 'Unexpected or conflicting material object')
+            physical[payload['chunk']][payload['entry']] = payload
+            recipes[key] = row
+            additions.append(row)
+        for chunk in grouped:
+            need(len(physical[chunk['name']])==chunk['objects'], 'Material ZIP membership differs')
     named = []
     aliases = {a['id']: a for a in base['aliases']['aliases']}
     for n in base['named_textures']:
@@ -101,9 +134,16 @@ def materialize(source, delta, base, choices, validate_index):
     for row in additions:
         named.append(dict(recipe_id=row['id'], released_binding=row, runtime_target_sha256=row['object_sha256']))
         aliases[row['id']] = dict(id=row['id'], original=row['object_sha256'], selected=row['object_sha256'])
+    for owner, member, primary_owner, primary_member in shared:
+        primary = recipes[one.identifier(primary_owner, primary_member)]
+        key = one.identifier(owner, member)
+        binding = dict(primary, id=key, owner=owner, member=member)
+        target = primary['object_sha256']
+        named.append(dict(recipe_id=primary['id'], released_binding=binding, runtime_target_sha256=target))
+        aliases[key] = dict(id=key, original=target, selected=target)
     objects = {r['payload']['sha256']: r['payload'] for r in recipes.values()}
     counts = Counter(o['chunk'] for o in objects.values())
-    all_chunks = [*patch_chunks.values(), *source['base']['chunks']]
+    all_chunks = [*patch_chunks.values(), *grouped, *source['base']['chunks']]
     live_chunks = [c for c in all_chunks if counts[c['name']]]
     need(sum(c['bytes'] for c in live_chunks) == source['full_download_bytes'], 'Full transport bytes differ')
     logical = dict(base, texture_version=source['texture_version'], recipes=list(recipes.values()),

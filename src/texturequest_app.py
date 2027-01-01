@@ -790,11 +790,13 @@ class TextureQuestApp:
             self.installer_update_button.grid_remove()
         source = self.update_check.get('dds_source') or self.dds_source or {}
         count = source.get('named_texture_count', self.prepared.get('named_textures') if self.prepared else self.release.get('texture_count', 0))
-        size = source.get('compressed_download_bytes', 17_669_319_485)
+        size = source.get('compressed_download_bytes', 32_641_492_780)
         if 'full_download_bytes' in source:
             repairs = size + sum(chunk['bytes'] for chunk in source.get('inherited_chunks', []))
+            grouped = source.get('material_download_bytes', 0)
             description = (f"{count:,} textures · {human_bytes(source['full_download_bytes'])} full download"
-                           f" · {human_bytes(repairs)} in individual updates")
+                           + (f" · {human_bytes(grouped)} in 1K maps" if grouped else
+                              f" · {human_bytes(repairs)} in individual updates"))
         else:
             description = f"{count:,} textures · {human_bytes(size)} download"
         self.pack_description.configure(text=description)
@@ -805,7 +807,13 @@ class TextureQuestApp:
         self.pack_versions_label.configure(text=("Saved texture cache: " + self.prepared['texture_version']) if self.prepared else "Uses your game files to build a local texture cache")
         self.download_button.configure(text="Verify / Update textures" if self.prepared else "Download / Resume")
         pending = (self.prepared or {}).get('coverage', {}).get('pending_groups', 0)
-        self.download_label.configure(text=(f"Saved texture cache · {pending:,} changed source groups stay original" if pending else "Saved texture cache") if self.prepared else "Custom channels only · about 27.8 GB local cache")
+        total_cache = source.get('reconstructed_local_bytes', 115_239_196_839)
+        cache_label = f"Up to {human_bytes(total_cache)} local cache"
+        if self.prepared and pending:
+            cache_label = f"Saved texture cache · {pending:,} changed source groups stay original"
+        elif self.prepared and self.prepared['texture_version'] == source.get('texture_version'):
+            cache_label = "Saved texture cache"
+        self.download_label.configure(text=cache_label)
         self.install_label.configure(text=(self.component_error if self.component_error else
             "Close EQ2, then Apply changes. Your textures stay cached." if component_pending or quality_pending and graphics.get('installed') else
             "Close EQ2, then Finish upgrade. Old hooks and verified PAK caches are removed automatically." if upgrading else

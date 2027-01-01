@@ -1,6 +1,9 @@
-TextureQuest 1.13.21 — Windows x64
+TextureQuest 1.13.30 — Windows x64
 
-Smoother particle shadows; quality presets preserve visual preferences.
+Texture pack 1.3.5 adds 1K surface detail, gloss and reflection maps.
+An update from 1.3.4 downloads 14.95 GB and may add 87.4 GB to your cache.
+A fresh setup downloads about 32.6 GB and uses up to 115.2 GB for textures.
+Leave extra room for temporary files. Keep your existing data folder.
 
 PRESS HOME TO SHOW OR HIDE SETTINGS. Choose the TextureQuest tab.
 Show FPS, Frame Gen and Quality Presets are at the top. Individual controls are
@@ -51,13 +54,12 @@ discover game-culled sources; unsupported model shaders retain fallback.
 
 Click What's new for the changelog bundled with the installer. Developers can
 read the same history on GitHub:
-https://github.com/Maergoth/TextureQuest/blob/Develop/CHANGELOG.md
+https://github.com/Maergoth/TextureQuest/blob/main/CHANGELOG.md
 
-Texture data remains 1.3.0: about 17.7 GB downloads and 27.8 GB local DDS. Keep
-data. The unfinished generation batch is not included. No game PAK changes or
-background watcher. Get app update verifies, replaces and restarts the app,
-then refreshes the owned hook through normal setup. Unchanged texture preparation
-is reused. After a game patch, Verify / Update textures rebuilds stock matching.
+Get app update verifies, replaces and restarts the app. After it restarts,
+select Verify / Update textures, then Finish upgrade if prompted. The launcher
+reuses verified files and leaves game PAKs unchanged. After a game patch,
+Verify / Update textures checks your originals again.
 
 Close EQ2 before install, update or uninstall. Uninstall removes only unchanged
 owned files. Later user settings and unknown files are preserved. Existing

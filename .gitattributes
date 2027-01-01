@@ -4,6 +4,8 @@ RELEASE-NOTES.md text eol=lf
 /graphics-addon/addon.cpp -text
 /graphics-addon/material_upload.hpp -text
 /graphics-addon/material_selfcheck.cpp -text
+/graphics-addon/regular_material_selfcheck.cpp -text
+/tools/regular_materials.py -text
 /graphics-addon/texturequest_aio_api.h -text
 # Preserve the exact compiled/tested idle-path inputs and native source pins.
 /graphics-addon/effects_controller.hpp -text

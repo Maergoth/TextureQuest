@@ -8,6 +8,7 @@ from pathlib import Path
 import struct
 import xxhash
 import texturequest_materials as materials
+import texturequest_material_1k as one
 from texture_swapper import core
 import texturequest_graphics_catalog as catalog
 import texturequest_graphics_vpk as vpk
@@ -108,7 +109,13 @@ def build(game, index, selected, aliases, object_root, digest, progress=lambda _
                     matched_native.add(key)
                     continue
                 target = choices[key]
-                if target.get('profile') in (materials.NORMAL, materials.GLOSS):
+                stock_name = row['member']
+                if target.get('profile') in one.KINDS:
+                    one.validate(target)
+                    if layout[3] == 6:
+                        layout, pixels = materials.upload(layout, pixels)
+                    stock_name = '@tq1k/' + one.KINDS[target['profile']] + '/' + stock_name
+                elif target.get('profile') in (materials.NORMAL, materials.GLOSS):
                     materials.validate(target)
                     layout, pixels = materials.upload(layout, pixels)
                 obj = objects_by_sha[target['object_sha256']]
@@ -119,7 +126,7 @@ def build(game, index, selected, aliases, object_root, digest, progress=lambda _
                 mapped[key] = dict(key_low=content & (2**64-1), key_high=content >> 64,
                                    source_layout=list(layout), target_layout=target_layout,
                                    file=file_ids[obj['sha256']], pixel_bytes=target['target']['mip_bytes'],
-                                   stock=stock_id, member=row['member'])
+                                   stock=stock_id, member=stock_name)
                 key_groups.setdefault((content, tuple(layout)), []).append(key)
     # Layout is part of runtime matching. Only a true key collision within the
     # same layout is unsafe; equal bytes in different layouts remain distinct.

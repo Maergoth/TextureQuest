@@ -2,6 +2,12 @@
 
 The offline publisher builds a cumulative patch against an immutable, full channel release. Each new RGB payload gets one ZIP. Each published mapping identifies a texture by archive, member, original content and selected DDS hash. The launcher keeps original alpha, DDS headers and exporter tails local.
 
+## Grouped material pass in 1.3.5
+
+The approved 1K pass is a one-time exception to individual transport. Launcher 1.13.30 recognizes 62 material ZIPs. Each map still has an individual content digest, source identity and reconstructed DDS digest. To reproduce the pass over 1.3.4, supply the reviewed list to `--changes`, plus `--material-root` for its working files, `--material-aliases` for identical-source names, `--material-staging` on the output volume and `--minimum-app 1.13.30`. Only additional mip levels travel in the ZIPs. The launcher retains the original levels and reconstructs palette controls locally.
+
+For subsequent individual color repairs, omit the material flags and retain the current minimum app version or higher. The tool carries the material selection forward at the original URLs. A client missing part of a group downloads that group once and assembles only the missing objects. A complete group requires no download.
+
 ## Inputs
 
 Use the repository’s Python build environment, including the CPU codec and its dependencies. Obtain the previous published `channel-source.json` and its SHA-256 from the official release asset metadata. Keep a verified local copy of the full base `channel-index.json`. For a sparse predecessor, also obtain its small `channel-index.json`.
