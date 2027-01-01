@@ -13,6 +13,10 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import webbrowser
+from urllib.error import URLError
+import texturequest_network
+import texturequest_activity as activity
+from texturequest_version_check import error_message
 from texture_swapper import core
 from texturequest_release import load_manifest, prepare_release, download, Paused
 from texturequest_updates import prepare_update
@@ -281,6 +285,8 @@ class TextureQuestApp:
         self.last_progress = 0
         self.last_overall_progress = 0
         self.overall_active = False
+        self.setup_state = None
+        self.setup_tick = 0
         self.controls = []
         self.install_success_dialog = None
         try:
@@ -317,7 +323,7 @@ class TextureQuestApp:
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(80, self.poll)
         self.initial_pack = initial_pack
-        if startup_check:
+        if startup_check and not self.follow_setup():
             root.after(200, self.check_updates)
 
     def label(self, parent, text, size=10, color=INK, bold=False, **kwargs):
@@ -514,20 +520,30 @@ class TextureQuestApp:
         self.label(install_card, "Starts EverQuest2.exe directly.", size=9, color=MUTED,
                    wraplength=320, justify="left").grid(row=7, column=0, sticky="ew", pady=(5, 0))
 
-        self.progress_panel = tk.Frame(self.root, bg=BG, padx=22, pady=14)
+        self.progress_panel = tk.Frame(self.root, bg=BG, padx=22, pady=9)
         self.progress_panel.grid(row=2, column=0, sticky="ew")
         self.progress_panel.columnconfigure(0, weight=1)
         self.progress = ttk.Progressbar(self.progress_panel, mode="determinate", maximum=100,
                                        style="Quest.Horizontal.TProgressbar")
-        self.progress.grid(row=0, column=0, sticky="ew")
+        self.stage_strip = tk.Frame(self.progress_panel, bg=BG)
+        self.stage_strip.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        self.stage_labels = []
+        for index, text in enumerate(activity.STAGES):
+            self.stage_strip.columnconfigure(index, weight=1, uniform="step")
+            step = tk.Label(self.stage_strip, text=f"{index+1}   {text}", bg=WHITE, fg=MUTED,
+                            font=("Segoe UI", 9, "bold"), pady=3)
+            step.grid(row=0, column=index, sticky="ew", padx=(0, 3 if index < 3 else 0))
+            self.stage_labels.append(step)
+        self.stage_strip.grid_remove()
+        self.progress.grid(row=1, column=0, sticky="ew")
         self.pause_button = self.button(self.progress_panel, "Pause", self.request_pause, track=False)
         self.pause_button.configure(font=("Segoe UI", 9), padx=9, pady=3)
-        self.pause_button.grid(row=0, column=1, padx=(10, 0))
+        self.pause_button.grid(row=1, column=1, padx=(10, 0))
         self.pause_button.grid_remove()
         self.overall_label = self.label(self.progress_panel, "", size=9, color=GREEN, wraplength=1000, justify="left")
-        self.overall_label.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self.overall_label.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 0))
         status = tk.Frame(self.progress_panel, bg=BG)
-        status.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        status.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0))
         status.columnconfigure(0, weight=1)
         self.message = tk.Text(status, width=1, height=2, wrap="word", state="disabled", bg=BG, fg=MUTED,
                                font=("Segoe UI", 9), relief="flat", borderwidth=0, highlightthickness=0,
@@ -790,7 +806,7 @@ class TextureQuestApp:
             self.installer_update_button.grid_remove()
         source = self.update_check.get('dds_source') or self.dds_source or {}
         count = source.get('named_texture_count', self.prepared.get('named_textures') if self.prepared else self.release.get('texture_count', 0))
-        size = source.get('compressed_download_bytes', 32_641_492_780)
+        size = source.get('compressed_download_bytes', 32_652_489_881)
         if 'full_download_bytes' in source:
             repairs = size + sum(chunk['bytes'] for chunk in source.get('inherited_chunks', []))
             grouped = source.get('material_download_bytes', 0)
@@ -807,14 +823,17 @@ class TextureQuestApp:
         self.pack_versions_label.configure(text=("Saved texture cache: " + self.prepared['texture_version']) if self.prepared else "Uses your game files to build a local texture cache")
         self.download_button.configure(text="Verify / Update textures" if self.prepared else "Download / Resume")
         pending = (self.prepared or {}).get('coverage', {}).get('pending_groups', 0)
-        total_cache = source.get('reconstructed_local_bytes', 51_187_181_298)
+        total_cache = source.get('reconstructed_local_bytes', 51_248_413_096)
         # The public descriptor describes decoded DDS bytes. This size is the
         # measured cache for this release only. Saved caches report actual bytes.
         if source.get('index',{}).get('sha256') == 'd250eb0a212fe6d4fb0f1ebaa53a40748ac07f9db562dc20215c38b1f77804ec':
             total_cache = 51_187_181_298
+        elif source.get('index',{}).get('sha256') == '350b8e031ef84f68ee2f900a48cfc08365b564bd63ae19ab910971a398bc4e81':
+            total_cache = 51_248_413_096
         cache_label = f"About {human_bytes(total_cache)} local cache"
         if self.prepared and pending:
-            cache_label = f"Saved texture cache · {pending:,} changed source groups stay original"
+            storage = human_bytes(self.prepared['stored_bytes']) + ' on disk' if self.prepared.get('stored_bytes') else 'Saved texture cache'
+            cache_label = f"{storage} · {pending:,} changed source groups stay original"
         elif self.prepared and self.prepared['texture_version'] == source.get('texture_version'):
             if source.get('material_chunks') and 'packed_maps' not in self.prepared:
                 cache_label = "After upgrading, verify textures to compress saved maps"
@@ -896,6 +915,42 @@ class TextureQuestApp:
     def remember_pack_version(self):
         return  # DDS preparation has its own versioned receipt; legacy PAK receipts are preserved.
 
+    def show_setup(self, doc):
+        step, caption, percent, note = activity.render(doc)
+        self.setup_state = doc
+        self.setup_tick = time.monotonic()
+        self.stage_strip.grid()
+        for i, label in enumerate(self.stage_labels):
+            label.configure(bg=GREEN if i == step else DARK if i < step else WHITE,
+                            fg=DARK if i == step else GREEN if i < step else MUTED)
+        if percent is None:
+            if str(self.progress.cget('mode')) != 'indeterminate':
+                self.progress.configure(mode='indeterminate', maximum=100)
+                self.progress.start(15)
+        else:
+            if str(self.progress.cget('mode')) == 'indeterminate':
+                self.progress.stop()
+            self.progress.configure(mode='determinate', maximum=100, value=percent)
+        self.overall_label.configure(text=caption, fg=GREEN)
+        if self.busy == 'watch':
+            note = 'In progress in another window. Use that window to pause.  ' + note
+        elif doc['task'] == 'Applying textures':
+            self.pause_button.configure(text='Finishing…', state='disabled')
+        elif self.pause.is_set():
+            note = 'Pausing safely. Completed files will be kept.'
+        self.set_message(note)
+
+    def follow_setup(self):
+        doc = activity.read(self.state_dir)
+        if doc is None:
+            return False
+        if self.busy != 'watch':
+            self.busy = 'watch'
+            self.pause_button.grid_remove()
+            self.refresh_controls()
+        self.show_setup(doc)
+        return True
+
     def begin(self, kind, message, action):
         if self.busy:
             return
@@ -904,12 +959,13 @@ class TextureQuestApp:
         self.refresh_controls()
         self.overall_active = False
         self.last_progress = self.last_overall_progress = 0
-        self.overall_label.configure(text="")
+        self.overall_label.configure(text="", fg=GREEN)
         if kind in ("download", "update", "install", "app-update"):
             self.progress.configure(mode="determinate", value=0, maximum=100)
             caption = ("App update" if kind == "app-update" else "Overall install" if kind == "install"
                        else "Texture setup" if kind == "update" else "Overall download")
-            self.overall_label.configure(text=caption + ": preparing…")
+            self.overall_label.configure(text="Checking for other texture operations…" if kind == "update"
+                                         else caption + " · Starting…")
         if kind in ("download", "update"):
             self.pause.clear()
             self.progress.configure(mode="determinate", value=0, maximum=100)
@@ -938,7 +994,7 @@ class TextureQuestApp:
         self.progress.configure(value=100)
         objects = self.dds_store.object_rows(self.prepared) if self.prepared else []
         stored = (self.prepared or {}).get('stored_bytes', sum(r['bytes'] for r in objects))
-        self.overall_label.configure(text=f"Textures ready · {len(objects):,} files · {human_bytes(stored)} on disk")
+        self.overall_label.configure(text=f"Textures ready · 100% · {len(objects):,} files · {human_bytes(stored)} on disk")
 
     def inspect(self, game, prepared=None, verify=False):
         if not game:
@@ -1172,7 +1228,7 @@ class TextureQuestApp:
                             unavailable = {'status': 'unavailable', 'message': str(error) or 'Version check unavailable.'}
                             partial = {'installer': dict(unavailable), 'pack': dict(unavailable)}
                         else:
-                            partial = {'dds_error': 'Texture check unavailable: ' + str(error)}
+                            partial = {'dds_error': 'Texture check unavailable. ' + error_message(error)}
                     result.update(partial)
                     self.events.put(('version-progress', partial))
             return result
@@ -1215,13 +1271,13 @@ class TextureQuestApp:
             self.load_components()
             self.set_message(str(error), error=True)
             return False
-        def setup():
+        def setup(session):
             from texturequest_setup import prepare_graphics
             choices = core._json(resource('shared-texture-choices.json').read_bytes())
             source, prepared = prepare_graphics(game, fetch_dds_source, choices, self.dds_store,
                 self.graphics_manager, self.upgrade, minimum=minimum, binding=binding,
                 in_use=self.downloads_in_use, auto_install=auto_install, upgrading=upgrading, components=selection,
-                report=self.report, overall=self.report_overall, pause=self.pause.is_set)
+                report=session.note, overall=session.overall, pause=self.pause.is_set)
             # The automatic app refresh does not pass a request. Only a user's
             # Install/Apply action may consume a saved pending quality choice.
             self.apply_pending_quality(game, quality_request)
@@ -1229,7 +1285,8 @@ class TextureQuestApp:
             return self.release, prepared, {}, None
         def work():
             with core._lock(self.state_dir / 'upgrade.lock'):
-                return setup()
+                with activity.Session(self.state_dir, lambda doc: self.events.put(('setup-progress', doc))) as session:
+                    return setup(session)
         self.begin("update", "Checking saved textures and preparing the replacement. Your hook stays installed…", work)
 
     def request_pause(self):
@@ -1251,6 +1308,10 @@ class TextureQuestApp:
         try:
             while True:
                 event = self.events.get_nowait()
+                if event[0] == 'setup-progress':
+                    if self.busy == 'update':
+                        self.show_setup(event[1])
+                    continue
                 if event[0] == "progress":
                     self.set_message(event[1])
                     continue
@@ -1296,7 +1357,8 @@ class TextureQuestApp:
                         caption = f"Download: {percent:.1f}% · {human_bytes(done)} of {human_bytes(total)}"
                     else:
                         name = "Overall install" if self.busy == "install" else "Overall download"
-                        caption = f"{name}: {percent:.1f}% · {completed}/{files} DDS files · {human_bytes(done)} of {human_bytes(total)}"
+                        unit = 'PAKs' if message.lower().endswith('.vpk') else 'DDS files'
+                        caption = f"{name}: {percent:.1f}% · {completed}/{files} {unit} · {human_bytes(done)} of {human_bytes(total)}"
                     self.overall_label.configure(text=caption)
                     self.set_message(message)
                     continue
@@ -1307,8 +1369,23 @@ class TextureQuestApp:
                 self.progress.configure(mode="determinate", maximum=100,
                                         value=saved_progress if kind in ("download", "update", "install", "app-update") else 0)
                 self.pause_button.grid_remove()
+                if kind == 'update':
+                    self.setup_state = None
+                    self.stage_strip.grid_remove()
                 if event_type == "error":
-                    self.set_message(str(value), error=not isinstance(value, Paused))
+                    conflict = str(value) == 'Another Texture Swapper operation is active'
+                    if conflict and self.follow_setup():
+                        continue
+                    if conflict:
+                        self.progress.configure(value=0)
+                        self.overall_label.configure(text="Another texture operation is active", fg=GOLD)
+                        self.set_message("Wait for the other operation to finish, then choose Verify / Update textures. This attempt did not start.")
+                    else:
+                        if kind in ('update','download','app-update','install'):
+                            paused = isinstance(value, Paused)
+                            self.overall_label.configure(text="Paused" if paused else "Update stopped", fg=GOLD if paused else ERROR)
+                        self.set_message(error_message(value) if isinstance(value, (ConnectionError, TimeoutError, URLError))
+                                         else str(value), error=not isinstance(value, Paused))
                     if kind in ("install", "stock") and self.game.get().strip():
                         self.recover_message = str(value)
                         game, prepared = self.game.get().strip(), self.prepared
@@ -1351,8 +1428,10 @@ class TextureQuestApp:
                     else:
                         self.restore_saved_ready()
                     failures = [channel["message"] for channel in (value["pack"], value["installer"]) if channel.get("status") == "unavailable"]
+                    if value.get('dds_error') and not failures:
+                        failures.append(value['dds_error'])
                     self.set_message(" ".join(dict.fromkeys(failures)) if failures else
-                                     "Version checks complete. Use Get app update to update and restart; texture downloads are prepared here.", error=bool(failures))
+                                     "Version checks complete. Choose Verify / Update textures to check your saved files.", error=bool(failures))
                     offered = value.get('installer', {})
                     if offered.get('status') == 'verified' and offered.get('update_available') is True:
                         self.set_message('App update available. Use Get app update first. Your hook and saved textures are kept.')
@@ -1396,6 +1475,19 @@ class TextureQuestApp:
                     return
         except queue.Empty:
             pass
+        if getattr(self, 'setup_state', None) and time.monotonic() - self.setup_tick >= 1:
+            if self.busy == 'watch':
+                if not self.follow_setup():
+                    self.busy = self.setup_state = None
+                    self.stage_strip.grid_remove()
+                    self.progress.stop()
+                    self.progress.configure(mode='determinate', value=0)
+                    self.overall_label.configure(text='The other texture operation has ended.')
+                    self.restore_saved_ready()
+                    self.refresh_controls()
+                    self.check_updates()
+            elif self.busy == 'update':
+                self.show_setup(self.setup_state)
         if (not self.busy and getattr(self, "loader_manager", None) is not None and
                 time.monotonic() - getattr(self, "last_loader_refresh", 0) >= 2):
             self.last_loader_refresh = time.monotonic()
@@ -1404,7 +1496,10 @@ class TextureQuestApp:
             self.root.after(100, self.poll)
 
     def close(self):
-        if self.busy in ("download", "update"):
+        if self.busy == 'watch':
+            self.closing = True
+            self.root.destroy()
+        elif self.busy in ("download", "update"):
             self.close_after_pause = True
             self.request_pause()
         elif self.busy:
@@ -1529,6 +1624,7 @@ def main(argv=None):
     parser.add_argument("--game-dir", type=Path)
     parser.add_argument("--pack", type=Path)
     parser.add_argument("--smoke-test", action="store_true")
+    parser.add_argument("--verify-release-access", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--verify-runtime", type=Path, help=argparse.SUPPRESS)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--apply-app-update", type=Path, help=argparse.SUPPRESS)
@@ -1538,6 +1634,19 @@ def main(argv=None):
     parser.add_argument("--install-dir", type=Path, help="Existing portable TextureQuest folder for --install-build")
     parser.add_argument("--update-nonce", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    texturequest_network.configure_https()
+    if args.verify_release_access:
+        # A packaged, read-only connectivity test for the two real channels.
+        try:
+            manifest = core._json(resource('release-manifest.json').read_bytes())
+            result = check_versions(manifest, APP_VERSION)
+            source = fetch_dds_source(minimum=texture_version(manifest))
+            if (any(result[k].get('status') != 'verified' for k in ('pack','installer')) or
+                    source['texture_version'] != result['pack']['version']):
+                raise SystemExit(1)
+        except Exception:
+            raise SystemExit(1)
+        return
     if args.install_build:
         if (not args.install_dir or args.data_dir or args.game_dir or args.pack or args.verify_runtime
                 or args.update_nonce or args.smoke_test):

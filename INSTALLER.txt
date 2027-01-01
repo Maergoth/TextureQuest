@@ -1,4 +1,7 @@
-TextureQuest 1.13.32 — Windows x64
+TextureQuest 1.13.33 — Windows x64
+
+Texture setup shows the current stage, progress and elapsed time. If a second
+window shows an update already in progress, pause from the original window.
 
 Texture pack 1.3.6 adds custom 2K surface detail, gloss and reflections to Marr.
 Updating from 1.3.5 downloads about 11 MB of new textures.

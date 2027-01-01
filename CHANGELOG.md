@@ -4,6 +4,13 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.33 — See what texture setup is doing
+
+- Follow setup through release checks, texture files, matching EQ2 and final verification. Each stage shows counts and elapsed time when available. Downloads show their own byte progress.
+- Opening another launcher on the same portable folder during setup shows the active window’s progress. Pause from the original window. A blocked operation no longer leaves a stale preparing message.
+- GitHub downloads use Windows certificate verification. The launcher now distinguishes certificate failures, timeouts, server responses and an occupied cache.
+- This launcher update keeps texture pack 1.3.6 and the same graphics add-on.
+
 ## 1.13.32 — Ceremonial Tunic of Marr and compressed maps
 
 - The Ceremonial Tunic of Marr and items sharing its design now use three custom 2K maps. These give the scrollwork deeper relief and cleaner highlights. The sharpened Righteousness maps stay in place.

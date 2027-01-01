@@ -80,6 +80,8 @@ def prepare_graphics(game, source_fetch, choices, store, graphics, upgrade, *,
     report('Checking the texture release. Your installed hook stays in place.')
     overall('Checking the texture release', 0, 0, 0, 0)
     source = source_fetch(pause=pause, minimum=minimum)
+    report('Reading the texture list and checking saved progress.')
+    overall('Reading catalog', 0, 0, 0, 0)
     prepared = _saved_runtime_refresh(game, source, choices, store, upgrade.state, in_use, pause) if upgrading else None
     if prepared is None:
         options = {}
@@ -99,7 +101,7 @@ def prepare_graphics(game, source_fetch, choices, store, graphics, upgrade, *,
         report('Reusing saved texture matches for this app refresh; game coverage has not been rescanned. Use Verify / Update textures for a fresh match.')
     check_pause(pause)
     report('Checking saved texture preparation before changing the installed hook…')
-    overall('Checking the texture release', 0, 0, 0, 0)
+    overall('Verifying replacement textures', 0, 0, 0, 0)
     with core._lock(upgrade.state / 'operation.lock'), core._lock(upgrade.state / 'sideload/helper-owner.lock'):
         ensure_closed()
         if in_use():
@@ -113,6 +115,7 @@ def prepare_graphics(game, source_fetch, choices, store, graphics, upgrade, *,
     if components is not None and (components['dlss'] or components['effects']):
         # Optional payload/settings refusal must leave the existing hook intact.
         graphics.preflight_components(game, components)
+    overall('Applying textures', 0, 0, 0, 0)
     if migrate:
         upgrade.before(game, report, snapshot=snapshot, pause=pause)
     else:

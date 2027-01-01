@@ -7,6 +7,7 @@ texture versions and byte identities identify the actual texture data.
 from __future__ import annotations
 
 import hashlib
+import ssl
 from pathlib import Path
 import re
 from urllib.error import HTTPError, URLError
@@ -135,8 +136,15 @@ def _pack(metadata, explicit, opener, pause):
 
 
 def error_message(error):
+    reason = getattr(error, 'reason', error)
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return "Windows could not verify GitHub’s certificate. Check your clock and network, then try again. Saved files are unchanged."
     if isinstance(error, HTTPError) and error.code in (403, 429):
         return "GitHub limited this request. Try again later; saved files are unchanged."
+    if isinstance(error, HTTPError):
+        return f"GitHub returned HTTP {error.code}. Try again later. Saved files are unchanged."
+    if isinstance(reason, TimeoutError):
+        return "GitHub took too long to respond. Retry when your connection is stable."
     if isinstance(error, (URLError, TimeoutError, ConnectionError, OSError)):
         return "Could not reach GitHub. Try again when connected; saved files are unchanged."
     return str(error) or "The published version could not be verified."

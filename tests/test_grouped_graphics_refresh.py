@@ -1,6 +1,7 @@
 """Normal refresh reconciles legacy bundle flags; synthetic D metadata only."""
 from pathlib import Path
 import os
+import queue
 import tempfile
 import threading
 import unittest
@@ -28,6 +29,7 @@ class GroupedRefresh(unittest.TestCase):
         self.root = Path(self.tmp.name); self.game = self.root / 'synthetic-game'; self.game.mkdir()
         self.ui = app.TextureQuestApp.__new__(app.TextureQuestApp)
         ui = self.ui
+        ui.events = queue.Queue()
         ui.state_dir = self.root / 'data'; ui.game = Value(str(self.game))
         ui.component_effects = Value(); ui.component_dlss = Value(); ui.component_graphics = Value()
         ui.component_snapshot = None; ui.component_error = ''
