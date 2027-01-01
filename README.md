@@ -7,7 +7,7 @@
 
 <div align="center">
 
-**Sharper armor, creatures and landscapes for EverQuest II Origins.**
+**Sharper armor, creatures and landscapes for EverQuest II.**
 Keep EQ2’s original lighting or add new lights, shadows and anti-aliasing.
 
 [![Download TextureQuest for Windows (64-bit ZIP installer)](docs/images/download-windows.svg)][windows-installer]
@@ -33,7 +33,7 @@ Keep EQ2’s original lighting or add new lights, shadows and anti-aliasing.
 
 **First install** · Windows 64-bit · About **33 GB** to download and **52 GB** on disk, plus temporary space. The [installer ZIP][windows-installer] is about 240 MB. The launcher downloads the texture pack during setup.
 
-1. **Patch EQ2 Origins**, then close the game and its launcher. If you used an older pack that replaced PAKs, run **Advanced Tools → Validate Game Assets** in the official launcher first.
+1. **Patch EQ2**, then close the game and its launcher. If you used an older pack that replaced PAKs, run **Advanced Tools → Validate Game Assets** in the official launcher first.
 2. **Extract the ZIP** to a permanent folder outside your game folder. Open **TextureQuest.exe**.
 3. Select **Choose folder** if prompted. Pick the folder containing `EverQuest2.exe` and `paks`.
 4. Leave **Low** selected for upgraded textures with EQ2’s lighting. For extra effects, select **Graphical Effects / DLSS** and choose a [higher preset](#graphics-setup).
