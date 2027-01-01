@@ -6,15 +6,18 @@ inline constexpr const char *Names[] = { "Low", "Medium", "High", "Max" };
 template<class Visitor> bool VisitSettings(unsigned index, Visitor visit) {
     switch (index) {
     case 0:
-        visit("AnisotropicFiltering", true);
+        visit("AnisotropicFiltering", false);
         visit("Anisotropy", 16);
-        visit("PointLightShadows", true);
+        visit("SceneAA", 0);
+        visit("SmoothInterfaceText", false);
+        visit("SurfaceSaturation", 0.0f);
+        visit("PointLightShadows", false);
         visit("CharacterShadows", false);
         visit("EmissiveLights", false);
         visit("EmissiveParticles", false);
         visit("EmissiveObjects", false);
         visit("SmoothEmissiveLighting", false);
-        visit("AmbientOcclusion", true);
+        visit("AmbientOcclusion", false);
         visit("SunLighting", false);
         visit("ShadowedLights", 64);
         visit("EmissiveLightLimit", 64);
@@ -25,6 +28,7 @@ template<class Visitor> bool VisitSettings(unsigned index, Visitor visit) {
     case 1:
         visit("AnisotropicFiltering", true);
         visit("Anisotropy", 16);
+        visit("SceneAA", 1);
         visit("PointLightShadows", true);
         visit("CharacterShadows", true);
         visit("EmissiveLights", true);
@@ -42,6 +46,7 @@ template<class Visitor> bool VisitSettings(unsigned index, Visitor visit) {
     case 2:
         visit("AnisotropicFiltering", true);
         visit("Anisotropy", 16);
+        visit("SceneAA", 1);
         visit("PointLightShadows", true);
         visit("CharacterShadows", true);
         visit("EmissiveLights", true);
@@ -59,6 +64,7 @@ template<class Visitor> bool VisitSettings(unsigned index, Visitor visit) {
     case 3:
         visit("AnisotropicFiltering", true);
         visit("Anisotropy", 16);
+        visit("SceneAA", 2);
         visit("PointLightShadows", true);
         visit("CharacterShadows", true);
         visit("EmissiveLights", true);
@@ -77,7 +83,6 @@ template<class Visitor> bool VisitSettings(unsigned index, Visitor visit) {
     }
 }
 template<class Visitor> void VisitFreshDefaults(Visitor visit) {
-    visit("SmoothInterfaceText", false);
     visit("ShadowStrength", 1.0f);
     visit("PointShadowSoftness", 1.6f);
     visit("OwnLampShaders", false);
@@ -88,7 +93,6 @@ template<class Visitor> void VisitFreshDefaults(Visitor visit) {
     visit("PaintedEmissionKept", 1.0f);
     visit("OcclusionRadius", 0.35f);
     visit("OcclusionStrength", 1.25f);
-    visit("SurfaceSaturation", 0.0f);
     visit("SunSoftness", 0.0f);
     visit("SunShadowMode", 0);
     visit("SunShadowDirectionFix", false);

@@ -1,5 +1,43 @@
 # Building the TextureQuest add-on
 
+## Background streaming in 1.13.34
+
+The add-on keeps the original DX11 texture intact. On a matched
+shader view, two background workers read, verify and unpack its replacement.
+The session cache owns at most 1 GiB or 2,048 verified files per process.
+It grows on demand. Active pins, temporary decode buffers and GPU copies are
+separate. The CPU reader requires a full digest match on a cache miss and
+checks the row geometry on every handoff. The old limits below describe
+released builds.
+
+Workers create immutable textures when the driver supports concurrent
+creation. They never use the immediate context. Other devices drain prepared
+data on Present, with a 1 ms soft limit, eight creations and 16 MiB per
+batch. The first object is always allowed, even if it exceeds the budget.
+The queue holds up to 8,192 waiting jobs and 64 completions within a 64 MiB
+payload budget. An invalid or unverified replacement leaves the game texture
+bound. Cancelling a view invalidates its ticket. Only the current ticket
+can publish a replacement. Original mode binds the game's own views.
+
+The Debug section shows cache and worker totals. The release descriptor
+records the compiled sources and add-on hash.
+
+Build both test programs below like selfcheck.cpp and link d3d11.lib and
+dxgi.lib as well. Run them outside the game folder.
+
+- `stream_selfcheck.exe <TQMAP002 path> <objects directory>` uses 96
+  installed 1K maps. It checks cache limits, sharing, invalid inputs, stale
+  work, device ownership, both toggle states and shutdown. Run in a clean
+  directory without a graphics proxy for the software DX11 fallback.
+- `stream_d3d11_selfcheck.exe --dxgi` expects a separate test directory
+  with the candidate, the matching ReShade provider as dxgi.dll and a
+  test TextureQuest.ini referencing an existing map, objects and stock
+  PAKs. Set optional graphics components off. Run with a compatible hardware
+  device and a full 1.3.6 map. It tests stock-first binds, typed and
+  typeless views, signed and packed maps, both custom armor sets, all mip
+  bytes and view churn. It makes no changes to game assets. With the
+  provider as d3d11.dll instead, omit the flag.
+
 Build `regular_material_selfcheck.cpp` with the same compiler, libdeflate sources and libraries as `selfcheck.cpp`. Supply the verified map, the local objects directory containing `dds/` and the expected number of new material entries. It uses the add-on reader to load ordinary or compressed files, checks cache hits, verifies each original mip chain and checks packed gloss input. It requires all three map types. The older self-check still tests the two Righteousness maps.
 
 For 1.13.29 the native input list and core image are recorded in `RELEASE-NATIVE-SOURCE.json`. Use the same strict compilation flags and libraries below. Build `material_selfcheck.cpp` separately with the same include paths. Its arguments are a verified loose map, a locally reconstructed BGRA normal DDS and a locally reconstructed BGRA gloss DDS. It checks both stock upload representations, the original mip chains and invalid scalar inputs. These are CPU checks only.
@@ -37,7 +75,7 @@ passes 38 checks of absent/legacy/current ABI handling, live preset query/apply,
 invalid indices, null runtime and separate panel dispatch. No game or GPU
 benchmark is implied by these interface checks.
 
-`DDSReader` keeps immutable session bytes only after full Windows BCrypt SHA256
+In 1.13.19, `DDSReader` keeps immutable session bytes only after full Windows BCrypt SHA256
 admission. A per-reader mutex serializes misses; the LRU owns at most 16 entries
 and 64 MiB. Each read still checks dimensions, mips and pixel bounds. A thread's
 returned bytes remain pinned until its next Read even across eviction; those

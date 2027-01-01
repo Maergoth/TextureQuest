@@ -21,6 +21,9 @@
 #include <algorithm>
 #include "sun_state_policy.hpp"
 #include "sun_softness_settings.hpp"
+#include "scene_aa.hpp"
+#include "scene_history.hpp"
+#include <string>
 #include "owned_sun_constants.hpp"
 #include <atomic>
 #include <chrono>
@@ -58,7 +61,7 @@ cbuffer Occlusion : register(b0)
     // the camera's right and up directions in the world
     float4 CameraRight;
     float4 CameraUp;
-    // the frame number (x), which picks the half of the occlusion texels computed this frame, and the full-resolution
+    // the frame number (x) for diagnostics, and the full-resolution
     // pixels across each occlusion texel (y), 1 up to 1440 lines and more above
     float4 Frame;
 };
@@ -192,10 +195,11 @@ float2 ComputeOcclusion(int2 texel, int2 size)
     float radius = texels * viewDepth / Params.z;
     float thickness = log(1 + radius) / 3;
 
-    // the 16 texels of each 4x4 block take evenly spread rotations and step offsets, which the 4x4 filter averages
+    // Each 4x4 footprint contains eight current samples. Stratify both the slice angle and radial jitter
+    // on that lattice so every footprint spans the same directions without alternating on successive frames.
     uint2 tile = uint2(texel) & 3;
-    float noise = ((tile.x + tile.y * 4) * 11 % 16 + 0.5) / 16;
-    float jitter = frac(noise * 4);
+    float noise = ((((tile.x >> 1) + tile.y * 2) * 5 & 7) + 0.5) / 8;
+    float jitter = frac(noise * 2);
     float visible = 0;
     float weights = 0;
     [unroll]
@@ -269,17 +273,19 @@ float2 ComputeOcclusion(int2 texel, int2 size)
 
 RWTexture2D<float2> OcclusionOutput : register(u0);
 
-// each frame computes one texel of each pair in a checkerboard, those whose x + y has the frame number's parity, the
-// other keeping its last result; each thread takes the active texel of one pair along a row
+// Keep one evaluation per pair. The other half is reconstructed from this frame's depth in the first
+// guided filter, never from a previous view at the same screen coordinates.
 [numthreads(8, 8, 1)]
 void cs_occlusion(uint3 id : SV_DispatchThreadID)
 {
     uint width, height;
     Depth.GetDimensions(width, height);
-    int2 texel = int2(id.x * 2 + ((id.y + uint(Frame.x)) & 1), id.y);
-    if (texel.x >= int(width) || texel.y >= int(height))
+    int2 texel = int2(id.x * 2 + (id.y & 1), id.y);
+    if (id.x >= (width + 1) / 2 || id.y >= height)
         return;
-    OcclusionOutput[texel] = ComputeOcclusion(texel, int2(width, height));
+    // Pad the final half-pair on odd widths with an invalid depth. All in-bounds lanes are written,
+    // including the first frame after resizing or enabling the effect.
+    OcclusionOutput[id.xy] = texel.x < int(width) ? ComputeOcclusion(texel, int2(width, height)) : float2(1, 0);
 }
 
 )"
@@ -293,34 +299,52 @@ float2 FilterOcclusion(float2 position, int flip)
     // at an edge, where the normal and so the occlusion are less certain, so the fit leans toward the block's average
     static const float LEAST_VARIANCE = 1e-5;
     static const float LEAST_EDGE_VARIANCE = 1e-3;
-    float2 centre = Occlusion.Load(int3(position, 0));
+    int2 pixel = int2(position);
+    bool missing = flip > 0 && ((pixel.x ^ pixel.y) & 1) != 0;
+    int2 address = int2(flip > 0 ? pixel.x >> 1 : pixel.x, pixel.y);
+    float2 centre = missing ? float2(1, Depth.Load(int3(pixel, 0))) : Occlusion.Load(int3(address, 0));
     float centreDepth = abs(centre.y);
-    if (centreDepth >= NO_DEPTH)
+    if (centreDepth >= NO_DEPTH || centreDepth <= 0)
         return centre;
 
     // sums of depth, depth squared, occlusion and occlusion times depth, with depth relative to this texel's
     float4 sums = 0;
     float count = 0;
+    float darkest = 1;
+    float nearestDepthDelta = NO_DEPTH;
     [unroll]
     for (int y = -1; y <= 2; ++y)
     {
         [unroll]
-        for (int x = -1; x <= 2; ++x)
+        for (int i = 0; i < (flip > 0 ? 2 : 4); ++i)
         {
-            float2 tap = Occlusion.Load(int3(int2(position) + int2(x, y) * flip, 0));
+            int x = flip > 0 ? 2 * i - ((pixel.x ^ (pixel.y + y)) & 1) : i - 1;
+            int2 pos = pixel + int2(x, y) * flip;
+            if (flip > 0)
+                pos.x >>= 1;
+            float2 tap = Occlusion.Load(int3(pos, 0));
             float tapDepth = abs(tap.y);
             if (tapDepth <= 0 || tapDepth >= NO_DEPTH)
                 continue;
 
             float depth = tapDepth / centreDepth;
+            darkest = min(darkest, tap.x);
+            nearestDepthDelta = min(nearestDepthDelta, abs(depth - 1));
             sums += float4(depth, depth * depth, tap.x, tap.x * depth);
             count += 1;
         }
     }
+    if (count == 0)
+        return centre;
     sums /= count;
     float slope = (sums.w - sums.x * sums.z)
         / max(sums.y - sums.x * sums.x, centre.y < 0 ? LEAST_EDGE_VARIANCE : LEAST_VARIANCE);
-    return float2(saturate(sums.z + slope * (1 - sums.x)), centre.y);
+    float value = saturate(sums.z + slope * (1 - sums.x));
+    // A thin silhouette may have no same-surface samples. Do not extrapolate a dark stripe from a
+    // distant background onto it. Measured texels and the second pass retain their original fit.
+    if (missing)
+        value = lerp(max(value, darkest), 1, smoothstep(EDGE_STEP, 2 * EDGE_STEP, nearestDepthDelta));
+    return float2(value, centre.y);
 }
 
 float2 ps_blur_x(float4 position : SV_Position) : SV_Target
@@ -479,7 +503,7 @@ cbuffer GameConstants : register(b0)
 // game's own filter; above 0, the soft shadow is upsampled from HalfShadow rather than filtered (w)
 cbuffer Softness : register(b1)
 {
-    // x the soft edge's spread, y selects the qualified centred native filter,
+    // x the soft edge's spread, y selects the qualified centred native filter, z enables native distance clipping,
     // w the full-resolution pixels across each HalfShadow texel (0 for direct filtering)
     float4 Softness;
 };
@@ -529,12 +553,13 @@ static const float SEARCH_DISTANCE = 20;
 // areas, so the radius is set in world units and only then turned into each cascade's texels, which keeps the soft edge
 // the same in every cascade
 static const float MAX_SOFT_UNITS = 1;
-// the filter takes this many taps per texel of its radius, from MIN_SOFT_TAPS up to MAX_SOFT_TAPS, so a radius many
-// texels wide, as in the near cascade, is not left with gaps between its taps. The blocker search only needs an average
-// depth and runs on every pixel, so it keeps MIN_SOFT_TAPS
-static const float SOFT_TAPS_PER_TEXEL = 1.6;
-static const int MIN_SOFT_TAPS = 16;
-static const int MAX_SOFT_TAPS = 32;
+// Keep the cheap search on every receiver. Only mixed coverage pays for the denser
+// filter. 13 and 21 opposite pairs distribute the golden-angle samples evenly.
+static const int BLOCKER_TAPS = 16;
+static const float SOFT_TAPS_PER_TEXEL = 3.2;
+static const int MIN_SOFT_TAPS = 26;
+static const int MAX_SOFT_TAPS = 42;
+static const float SOFT_FOOTPRINT = 1.3;
 static const float GOLDEN_ANGLE = 2.3999632;
 
 // 1 where the shadow map texel at the position is nearer the sun than the receiver's depth
@@ -612,27 +637,10 @@ float FindGameShadow(float2 centred, float depth, float bias)
     return shadow;
 }
 
-// the taps a soft shadow's search or filter takes over a radius of this many texels
-int FindSoftTapCount(float texels)
-{
-    return (int)clamp(ceil(texels * SOFT_TAPS_PER_TEXEL), MIN_SOFT_TAPS, MAX_SOFT_TAPS);
-}
-
-// tap n of count on a disc of radius 1, spread evenly in a golden-angle spiral turned by the pixel's angle
-float2 FindSoftTap(int n, int count, float angle)
-{
-    float turn = n * GOLDEN_ANGLE + angle;
-    return sqrt((n + 0.5) / count) * float2(cos(turn), sin(turn));
-}
-
-// contact-hardening soft shadow, as for lamps: finds the average depth of whatever blocks the sun around the position,
-// then filters over a disc that widens with the distance from it, each tap a bilinear 2x2 compare. Both radii are in
-// world units, at least a texel
 // Gather order is bottom left, bottom right, top right, top left. Outside the known map
 // is unavailable shadow data, so it cannot create a blocker through native border/clamp addressing.
-float4 FindSoftFootprintValidity(float2 position)
+float4 FindSoftFootprintValidity(float2 corner)
 {
-    float2 corner = floor(position * MapSize.x - 0.5);
     bool left = corner.x >= 0 && corner.x < MapSize.x;
     bool right = corner.x + 1 >= 0 && corner.x + 1 < MapSize.x;
     bool top = corner.y >= 0 && corner.y < MapSize.x;
@@ -640,53 +648,83 @@ float4 FindSoftFootprintValidity(float2 position)
     return float4(left && bottom, right && bottom, right && top, left && top);
 }
 
-float FindSoftShadow(float2 position, float depth, float bias, int cascade, float2 pixel)
+// A hardware gather rounds its address to fixed subtexel precision. At a texel boundary
+// that can select the next 2x2 block while frac() still weights the preceding block.
+// Gather at the block midpoint, then apply the unrounded weights for the requested tap.
+float4 GatherSoft(float2 tap, out float4 weight)
+{
+    float2 at = tap * MapSize.x - 0.5;
+    float2 corner = floor(at);
+    float2 f = at - corner;
+    weight = float4(1 - f.x, f.x, f.x, 1 - f.x) * float4(f.y, f.y, 1 - f.y, 1 - f.y)
+        * FindSoftFootprintValidity(corner);
+    return ShadowMap.Gather(ShadowMapSampler, (corner + 1) / MapSize.x);
+}
+
+float FindSoftCompare(float2 tap, float depth, float bias)
+{
+    float4 weight;
+    float4 blocks = GatherSoft(tap, weight) + bias < depth;
+    return dot(blocks, weight);
+}
+
+// Keep offsets in shadow-map space. Screen-pixel rotation changes a stationary surface's
+// shadow when the camera moves, especially when many pixels share a distant map texel.
+float FindSoftShadow(float2 position, float depth, float bias, int cascade)
 {
     // Original variants centre one texel right/down; the qualified newer
     // variants centre on the projected coordinate. Keep each native alignment.
     float2 centre = position + (1 - Softness.y) / MapSize.x;
     float texelsPerUnit = 0.5 * length(CascadeRows[cascade * 4].xyz) * MapSize.x;
     float unitsPerDepth = 1 / length(CascadeRows[cascade * 4 + 2].xyz);
-    float angle = 6.2831853 * frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
 
-    float searchTexels = max(min(Softness.x * SEARCH_DISTANCE, MAX_SOFT_UNITS) * texelsPerUnit, 1);
-    int searchTaps = MIN_SOFT_TAPS;
+    float searchTexels = max(min(Softness.x * SEARCH_DISTANCE, MAX_SOFT_UNITS) * texelsPerUnit, SOFT_FOOTPRINT);
+    int searchTaps = BLOCKER_TAPS;
     float searchRadius = searchTexels / MapSize.x;
     float blockerSum = 0;
     float blockerCount = 0;
     [loop]
     for (int n = 0; n < searchTaps; ++n)
     {
-        float2 tap = centre + FindSoftTap(n, searchTaps, angle) * searchRadius;
-        float4 valid = FindSoftFootprintValidity(tap);
-        float4 mapDepth = ShadowMap.Gather(ShadowMapSampler, tap);
-        mapDepth = valid > 0 ? mapDepth : 0;
-        float4 blocks = (mapDepth + bias < depth) * valid;
-        blockerSum += dot(mapDepth, blocks);
+        // Include the centre even for a wide search, so a narrow caster can still be found.
+        float turn = n * GOLDEN_ANGLE;
+        float2 tap = centre + float2(cos(turn), sin(turn)) * (n * searchRadius / searchTaps);
+        float4 weight;
+        float4 mapDepth = GatherSoft(tap, weight);
+        mapDepth = weight > 0 ? mapDepth : 0;
+        float4 blocks = (mapDepth + bias < depth) * weight;
+        blockerSum += dot(depth - mapDepth, blocks);
         blockerCount += dot(blocks, 1);
     }
     // nothing around blocks the sun, or everything does: no soft edge to filter
     if (blockerCount == 0)
         return 0;
-    if (blockerCount == 4 * searchTaps)
+    if (blockerCount >= searchTaps)
         return 1;
 
-    float distance = (depth - blockerSum / blockerCount) * unitsPerDepth;
-    float texels = max(min(Softness.x * distance, MAX_SOFT_UNITS) * texelsPerUnit, 1);
-    int taps = FindSoftTapCount(texels);
+    float distance = blockerSum / blockerCount * unitsPerDepth;
+    // Combine the projected penumbra with the finite footprint of a rasterized
+    // caster. The old hard one-texel floor left small distant shadows jumping
+    // between texels. Adding variances preserves the widening with distance.
+    float penumbra = min(Softness.x * distance, MAX_SOFT_UNITS) * texelsPerUnit;
+    float texels = min(sqrt(penumbra * penumbra + SOFT_FOOTPRINT * SOFT_FOOTPRINT),
+        max(MAX_SOFT_UNITS * texelsPerUnit, SOFT_FOOTPRINT));
+    // Opposite pairs keep the filter centred. Fade the outer pair in continuously so crossing
+    // a tap-count threshold does not move every sample or shift the edge.
+    float pairs = 0.5 * clamp(texels * SOFT_TAPS_PER_TEXEL, MIN_SOFT_TAPS, MAX_SOFT_TAPS);
     float radius = texels / MapSize.x;
     float sum = 0;
     [loop]
-    for (int m = 0; m < taps; ++m)
+    for (int m = 0; m < (int)ceil(pairs); ++m)
     {
-        float2 tap = centre + FindSoftTap(m, taps, angle) * radius;
-        float4 shadowed = (ShadowMap.Gather(ShadowMapSampler, tap) + bias < depth)
-            * FindSoftFootprintValidity(tap);
-        float2 weight = frac(tap * MapSize.x - 0.5);
-        // Gather returns the 2x2 block as bottom left, bottom right, top right, top left
-        sum += lerp(lerp(shadowed.w, shadowed.z, weight.x), lerp(shadowed.x, shadowed.y, weight.x), weight.y);
+        float turn = m * (GOLDEN_ANGLE * 0.5);
+        float2 offset = float2(cos(turn), sin(turn)) * (sqrt((m + 0.5) / pairs) * radius);
+        sum += saturate(pairs - m) * (FindSoftCompare(centre + offset, depth, bias)
+            + FindSoftCompare(centre - offset, depth, bias));
     }
-    return sum / taps;
+    // Ease into the fast paths when only a fraction of a blocker or gap has been found.
+    float confidence = saturate(2 * min(blockerCount, searchTaps - blockerCount));
+    return lerp(blockerCount / searchTaps, sum / (2 * pairs), confidence);
 }
 
 // 1 inside the cascade's square, falling to 0 over its last 1/500
@@ -700,6 +738,18 @@ float FindInside(float2 position)
 float FindEdgeFade(float2 position, float rate)
 {
     return min(min(min(position.x, position.y) * rate, 1), min((1 - max(position.x, position.y)) * rate, 1));
+}
+
+// Hand off the entire footprint before it touches the border. World-space radii convert differently
+// on each map. Include the gather footprint and the legacy one-texel shift, even at minimum softness.
+// Use the same calculation on both sides of each handoff, including the corners.
+float SoftMapWeight(float2 position, int cascade, float rate)
+{
+    float texel = 1 / MapSize.x;
+    float guard = max(SOFT_FOOTPRINT * texel, 0.5 * length(CascadeRows[cascade * 4].xyz) * MAX_SOFT_UNITS)
+        + (2 - Softness.y) * texel;
+    float edge = min(min(position.x, position.y), 1 - max(position.x, position.y));
+    return smoothstep(0, 1, (edge - guard) * rate);
 }
 
 // half a pixel in screen texture units
@@ -755,6 +805,11 @@ Receiver FindNearReceiver(Surface surface)
     receiver.bias = NearBias.x;
     receiver.mask = FindInside(position);
     receiver.weight = FindEdgeFade(position, EdgeFadeRate.x);
+    if (Softness.x > 0)
+    {
+        receiver.mask = 1;
+        receiver.weight = SoftMapWeight(position, NEAR, EdgeFadeRate.x);
+    }
     return receiver;
 }
 
@@ -771,6 +826,14 @@ Receiver FindMiddleReceiver(Surface surface)
     receiver.mask = FindInside(position);
     receiver.weight = all(nearPosition >= 0 && nearPosition <= 1) ? 1 - FindEdgeFade(nearPosition, EdgeFadeRate.x)
         : FindEdgeFade(position, EdgeFadeRate.y);
+    if (Softness.x > 0)
+    {
+        // The near pass uses zero offset, even if the native middle pass adds a half pixel.
+        nearPosition = FindMapPosition(FindCentredPosition(surface.world, NEAR, 0));
+        receiver.mask = 1;
+        receiver.weight = (1 - SoftMapWeight(nearPosition, NEAR, EdgeFadeRate.x))
+            * SoftMapWeight(position, MIDDLE, EdgeFadeRate.y);
+    }
     return receiver;
 }
 
@@ -785,6 +848,13 @@ Receiver FindFarReceiver(Surface surface)
     receiver.bias = FarBias.x;
     receiver.mask = 1 - FindInside(FindMapPosition(FindCentredPosition(surface.world, NEAR, offset)));
     receiver.weight = 1 - FindEdgeFade(middlePosition, EdgeFadeRate.y) * FindInside(middlePosition + 0.0001);
+    if (Softness.x > 0)
+    {
+        float2 nearPosition = FindMapPosition(FindCentredPosition(surface.world, NEAR, 0));
+        receiver.mask = 1;
+        receiver.weight = (1 - SoftMapWeight(nearPosition, NEAR, EdgeFadeRate.x))
+            * (1 - SoftMapWeight(middlePosition, MIDDLE, EdgeFadeRate.y));
+    }
     return receiver;
 }
 
@@ -843,19 +913,29 @@ float FindShadow(GameInterpolants i, Surface surface, Receiver receiver, int cas
         if (Softness.w > 0)
             shadow = FindUpsampledShadow(i.position.xy, surface.depth);
         else
-            shadow = FindSoftShadow(FindMapPosition(receiver.centred), receiver.depth, receiver.bias, cascade,
-                i.position.xy);
+            shadow = FindSoftShadow(FindMapPosition(receiver.centred), receiver.depth, receiver.bias, cascade);
     }
     return shadow;
+}
+
+bool BeyondShadowFade(float distance)
+{
+    return Softness.z > 0 && distance >= max(FadeLength.x, 1);
 }
 
 // what to take off the image: the image times the shadow's strength, faded with distance and fog, times the surface's
 // facing and the cascade's weight
 float4 FinishPass(GameInterpolants i, Surface surface, Receiver receiver, int cascade)
 {
-    float darkening = FindShadow(i, surface, receiver, cascade) * receiver.mask * Strength.x * 10;
     float distance = length(surface.view - FadeCentre.xyz) - FadeStart.x;
+    // The clipped variants discard at the end of the fade. Only discard in the final pass.
+    // A discarded reduced-resolution pixel would leave data from the preceding cascade in HalfShadow.
+    if (BeyondShadowFade(distance))
+        discard;
+    float darkening = FindShadow(i, surface, receiver, cascade) * receiver.mask * Strength.x * 10;
     darkening -= darkening / FadeLength.x * distance * saturate(distance);
+    if (Softness.z > 0)
+        darkening = max(0, darkening);
     darkening *= surface.facing;
     float3 color = Image.Sample(ImageSampler, i.texcoord0.xy).rgb * darkening;
 
@@ -868,13 +948,13 @@ float4 FinishPass(GameInterpolants i, Surface surface, Receiver receiver, int ca
 
 // the soft shadow for the full-resolution pass to upsample, drawn at half resolution: the shadow and the view depth
 // it was found at, the depth -1 where the shadow was skipped so the upsample leaves it out
-float4 FindHalfShadow(GameInterpolants i, Surface surface, Receiver receiver, int cascade)
+float4 FindHalfShadow(Surface surface, Receiver receiver, int cascade)
 {
     float4 result = float4(0, -1, 0, 0);
     [branch]
-    if (FindCoverage(surface, receiver) > 0)
-        result.xy = float2(FindSoftShadow(FindMapPosition(receiver.centred), receiver.depth, receiver.bias, cascade,
-            i.position.xy), surface.depth);
+    if (FindCoverage(surface, receiver) > 0 && !BeyondShadowFade(length(surface.view - FadeCentre.xyz) - FadeStart.x))
+        result.xy = float2(FindSoftShadow(FindMapPosition(receiver.centred), receiver.depth, receiver.bias, cascade),
+            surface.depth);
     return result;
 }
 
@@ -899,19 +979,19 @@ float4 ps_sun_far(GameInterpolants i) : SV_Target
 float4 ps_sun_near_half(GameInterpolants i) : SV_Target
 {
     Surface surface = FindSurface(i);
-    return FindHalfShadow(i, surface, FindNearReceiver(surface), NEAR);
+    return FindHalfShadow(surface, FindNearReceiver(surface), NEAR);
 }
 
 float4 ps_sun_middle_half(GameInterpolants i) : SV_Target
 {
     Surface surface = FindSurface(i);
-    return FindHalfShadow(i, surface, FindMiddleReceiver(surface), MIDDLE);
+    return FindHalfShadow(surface, FindMiddleReceiver(surface), MIDDLE);
 }
 
 float4 ps_sun_far_half(GameInterpolants i) : SV_Target
 {
     Surface surface = FindSurface(i);
-    return FindHalfShadow(i, surface, FindFarReceiver(surface), FAR);
+    return FindHalfShadow(surface, FindFarReceiver(surface), FAR);
 }
 )";
 
@@ -1085,15 +1165,17 @@ struct SunShader
     uint64_t Hash;
     // Same verified receiver/constant interface, with a one-texel-shifted filter origin.
     uint64_t CenteredHash;
+    // Centred filter with distance discard and a nonnegative darkening clamp.
+    uint64_t ClippedHash;
     const char *Entry;
     // the entry point that finds the pass's soft shadow at half resolution
     const char *HalfEntry;
 };
 
 constexpr SunShader SUN_SHADERS[] = {
-    { 0xda2115c6adf602bc, 0xdd6c3f0e1c3d0db7, "ps_sun_near", "ps_sun_near_half" },
-    { 0x3c9b0cbf40efc97d, 0x7265c69891dd5aba, "ps_sun_middle", "ps_sun_middle_half" },
-    { 0x62815a7d83cc5713, 0xecadffe8ccc858ce, "ps_sun_far", "ps_sun_far_half" },
+    { 0xda2115c6adf602bc, 0xdd6c3f0e1c3d0db7, 0xaeec90bf1dfc062c, "ps_sun_near", "ps_sun_near_half" },
+    { 0x3c9b0cbf40efc97d, 0x7265c69891dd5aba, 0x75e7333b56ff9f38, "ps_sun_middle", "ps_sun_middle_half" },
+    { 0x62815a7d83cc5713, 0xecadffe8ccc858ce, 0xcc51ac7099fa7fb1, "ps_sun_far", "ps_sun_far_half" },
 };
 constexpr size_t SUN_SHADER_COUNT = std::size(SUN_SHADERS);
 // the pixel shader constant buffer slot of the softness, one the game's sun shaders do not read
@@ -1149,7 +1231,21 @@ struct SunPass
     UINT ImageSlot;
     int Replacement;
     bool CenteredFilter;
+    bool DistanceClip;
 };
+
+constexpr SunPass IdentifySunPass(uint64_t hash, UINT imageSlot)
+{
+    for (size_t index = 0; index < SUN_SHADER_COUNT; ++index)
+    {
+        const auto &entry = SUN_SHADERS[index];
+        const bool clipped = entry.ClippedHash == hash;
+        const bool centered = clipped || entry.CenteredHash == hash;
+        if (centered || entry.Hash == hash)
+            return { imageSlot, static_cast<int>(index), centered, clipped };
+    }
+    return { imageSlot, -1, false, false };
+}
 
 static ComPtr<ID3D11VertexShader> FullScreenShader;
 static ComPtr<ID3D11PixelShader> HalfDepthShader, BlurXShader, BlurYShader, ApplyShader, ShowShader,
@@ -1179,6 +1275,18 @@ using tq_sun::ScopedSunConstants;
 
 // the render target and depth target the game has bound, compared only, never held
 static ID3D11Resource *CurrentTarget, *CurrentDepth;
+static tq_aa::Sequence SceneCopies;
+static ComPtr<ID3D11PixelShader> SceneAA;
+static bool SceneAAFailed;
+// Compiled once by the existing lamp worker. Bytecode is device independent.
+static ComPtr<ID3DBlob> SceneAACode;
+static ComPtr<ID3DBlob> TemporalCode;
+static ComPtr<ID3D11PixelShader> TemporalAA;
+static tq_aa::SceneHistory PreviousScene;
+static std::atomic<bool> SceneAAReady{false};
+static tq_aa::Mode ActiveAA = tq_aa::Mode::None;
+static bool TemporalFailed, SceneCameraKnown;
+static XMFLOAT3 SceneCamera{};
 // whether the bound render target is screen-sized
 static bool ScreenTarget;
 // screen-sized render targets bound this frame, the light buffer candidates
@@ -1211,7 +1319,7 @@ static ComPtr<ID3D11RenderTargetView> HalfSunShadowTarget;
 // the game's sun shadow cascade maps, in SUN_SHADERS order. Indoors the game stops drawing casters into them, so the
 // sun's shadow vanishes at once as the player's character walks into a building and comes back at once outside. The
 // add-on copies each map, with its pass's cascade rows, on frames the game draws about as many casters into it as it
-// has lately, and fades between the copy and the game's shadow
+// has lately. Only a transition with no native casters uses the saved maps.
 struct CascadeMap
 {
     // the map, compared only, and the frame it was first seen on
@@ -1242,10 +1350,8 @@ constexpr const char *KEPT_PASS_SNAPSHOTS[SUN_SHADER_COUNT][2] = {
 constexpr UINT CASCADE_MAP_SLOT = 2;
 // the time constant of the fade between the sun's shadow and none, in seconds
 constexpr float INDOOR_EASE_SECONDS = 1.0f;
-// the time constant a map's caster draw level follows its draws with, in seconds. A frame with fewer than FULL_SHARE
-// of that level counts as one without the sun's shadow: on the way in the game draws only a few casters for some frames
-// before it draws none, and copying those would keep a nearly empty map. A slow fall moves the level down with it; frames
-// with no casters leave it as it is, so after a quick trip indoors a doorway frame is still not taken as full
+// A low draw count limits what can be saved for an indoor fade. Turning toward a wall also
+// lowers it, so never use that statistic to replace an active outdoor map.
 constexpr float DRAW_LEVEL_SECONDS = 2.0f;
 constexpr float FULL_SHARE = 0.5f;
 // the share of the sun's shadow drawn, easing toward 1 while the game draws its usual casters and toward 0 while it does
@@ -1360,21 +1466,15 @@ static void OnInitPipeline(device *, pipeline_layout, uint32_t count, const pipe
             continue;
 
         const uint64_t hash = capture::HashCode(desc.code, desc.code_size);
-        int replacement = -1;
-        bool centeredFilter = false;
-        for (size_t index = 0; index < SUN_SHADER_COUNT; ++index)
-            if (SUN_SHADERS[index].Hash == hash || SUN_SHADERS[index].CenteredHash == hash)
-            {
-                replacement = static_cast<int>(index);
-                centeredFilter = SUN_SHADERS[index].CenteredHash == hash;
-            }
+        const SunPass pass = IdentifySunPass(hash, image.BindPoint);
 
         std::lock_guard guard(capture::ClassLock);
         capture::PipelineClass &found = capture::Classes[handle.handle];
         found.Bits |= capture::CLASS_SUN_PASS;
-        found.SunImageSlot = image.BindPoint;
-        found.SunReplacement = replacement;
-        found.SunCenteredFilter = centeredFilter;
+        found.SunImageSlot = pass.ImageSlot;
+        found.SunReplacement = pass.Replacement;
+        found.SunCenteredFilter = pass.CenteredFilter;
+        found.SunDistanceClip = pass.DistanceClip;
     }
 }
 
@@ -1398,6 +1498,7 @@ static void OnDestroyResource(device *,resource handle)
 
 static void ReleaseLightBuffer()
 {
+    PreviousScene = {};
     if(LightBuffer&&shadowmaps::SceneEpochChanged)shadowmaps::SceneEpochChanged();
     ResetSunHistory();
     ++ThisFrame.LightBufferReleased;
@@ -1441,8 +1542,37 @@ static void ReleaseLightBuffer()
     UndrawnFrames = 0;
 }
 
+// Change modes only at the frame boundary. The selected mode survives the
+// master switch, but neither the previous frame nor its allocations do.
+static void CommitSceneAA(tq_aa::Mode next)
+{
+    if (ActiveAA == next) return;
+    ActiveAA = next;
+    SceneCopies = {};
+    SceneCameraKnown = false;
+    PreviousScene = {};
+    if (next != tq_aa::Mode::Temporal)
+    {
+        TemporalAA.Reset();
+        if (!(tq_world::Work.Mask() & (tq_world::PointWork | tq_world::AOWork |
+                tq_world::SurfaceWork | tq_world::SunWork | tq_world::CaptureWork)))
+        {
+            DepthCopyView.Reset();
+            DepthCopy.Reset();
+            DepthCopied = false;
+        }
+    }
+    if (next == tq_aa::Mode::None) SceneAA.Reset();
+}
+
 static void OnDestroyDevice(device *)
 {
+    ActiveAA = tq_aa::Mode::None;
+    TemporalFailed = SceneCameraKnown = false;
+    SceneAA.Reset();
+    TemporalAA.Reset();
+    SceneAAFailed = false;
+    SceneCopies = {};
     ReleaseLightBuffer();
     SunMasterActive=false;
     tq_sun::ResetConstants();
@@ -1495,6 +1625,14 @@ static ComPtr<ID3DBlob> CompileShader(const char *entry, const char *target, con
     if (errors)
         reshade::log::message(reshade::log::level::error, static_cast<const char *>(errors->GetBufferPointer()));
     return nullptr;
+}
+
+static void CompileSceneAA()
+{
+    SceneAACode = CompileShader("ps_main", "ps_5_0", tq_aa::Shader);
+    const std::string temporal = std::string("#define TQ_TEMPORAL 1\n") + tq_aa::Shader;
+    TemporalCode = CompileShader("ps_main", "ps_5_0", temporal.c_str());
+    SceneAAReady.store(true, std::memory_order_release);
 }
 
 static bool CreatePixelShader(ID3D11Device *dev, const char *entry, ComPtr<ID3D11PixelShader> &out,
@@ -1628,12 +1766,16 @@ static bool IsScreenSized(ID3D11Resource *resource, D3D11_TEXTURE2D_DESC &desc)
         && desc.SampleDesc.Count == 1 && desc.ArraySize == 1 && desc.MipLevels == 1;
 }
 
-// the full-resolution pixels across each texel of the occlusion and soft sun shadow passes, which run at the screen's
-// height up to 1440 lines and at 1440 lines above it, so a larger screen never gets less detail
+// The occlusion pass and the fallback for very large shadow targets use at most 1440 lines.
 static float FindReducedScale(UINT height)
 {
     constexpr UINT MOST_LINES = 1440;
     return height > MOST_LINES ? static_cast<float>(height) / MOST_LINES : 1.0f;
+}
+
+static float FindSunScale(UINT width, UINT height)
+{
+    return uint64_t(width) * height <= 3840ull * 2160 ? 1.0f : FindReducedScale(height);
 }
 
 // the texels across a reduced-resolution texture for this many full-resolution pixels
@@ -1678,6 +1820,7 @@ static void SetLightBuffer(ID3D11Device *dev, ID3D11Resource *resource)
         && SUCCEEDED(dev->CreateShaderResourceView(texture.Get(), &viewDesc, &LightBufferView))
         && SUCCEEDED(dev->CreateRenderTargetView(texture.Get(), &targetDesc, &LightBufferTarget));
     D3D11_TEXTURE2D_DESC computedDesc = occlusionDesc;
+    computedDesc.Width = (computedDesc.Width + 1) / 2;
     computedDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
     D3D11_TEXTURE2D_DESC halfDepthDesc = occlusionDesc;
     halfDepthDesc.Format = DXGI_FORMAT_R32_FLOAT;
@@ -1990,7 +2133,7 @@ static void ApplyOcclusion(ID3D11DeviceContext1 *ctx)
     ID3D11UnorderedAccessView *noOutput = nullptr;
     ctx->CSSetShaderResources(0, 1, &noView);
     ctx->CSSetUnorderedAccessViews(0, 1, &noOutput, nullptr);
-    ID3D11ShaderResourceView *computed[] = { nullptr, OcclusionViews[0].Get() };
+    ID3D11ShaderResourceView *computed[] = { HalfDepthView.Get(), OcclusionViews[0].Get() };
     DrawFullScreen(ctx, OcclusionTargets[1].Get(), width, height, BlurXShader.Get(), computed, 2);
     ID3D11ShaderResourceView *across[] = { nullptr, OcclusionViews[1].Get() };
     DrawFullScreen(ctx, OcclusionTargets[2].Get(), width, height, BlurYShader.Get(), across, 2);
@@ -2098,13 +2241,13 @@ static void WriteState()
             static_cast<unsigned long long>(frame.DirectionEpoch), frame.CorrectedDirection.x,
             frame.CorrectedDirection.y, frame.CorrectedDirection.z, frame.DirectionAttempts, frame.DirectionApplied);
     }
-    fprintf(file, "\n--- sun shadow shaders: pixel shader, image slot, replacement, centred filter\n");
+    fprintf(file, "\n--- sun shadow shaders: pixel shader, image slot, replacement, centred filter, distance clip\n");
     {
         std::lock_guard guard(capture::ClassLock);
         for (const auto &[shader, found] : capture::Classes)
             if ((found.Bits & capture::CLASS_SUN_PASS) != 0)
-                fprintf(file, "%016llx %u %d %d\n", static_cast<unsigned long long>(shader), found.SunImageSlot,
-                    found.SunReplacement, found.SunCenteredFilter ? 1 : 0);
+                fprintf(file, "%016llx %u %d %d %d\n", static_cast<unsigned long long>(shader), found.SunImageSlot,
+                    found.SunReplacement, found.SunCenteredFilter ? 1 : 0, found.SunDistanceClip ? 1 : 0);
     }
     fclose(file);
 }
@@ -2134,7 +2277,8 @@ static void FinishLightBuffer(ID3D11DeviceContext *ctx)
 
     // Surface colour uses the native depth only to exclude the sky. It does
     // not request point-light probes, AO resources or a reconstructed camera.
-    if (tq_world::Work.Surface() && !DepthCopied)
+    if ((tq_world::Work.Surface() || (ActiveAA == tq_aa::Mode::Temporal && !TemporalFailed &&
+            WorldToClipKnown && SceneCameraKnown)) && !DepthCopied)
         CopyDepth(ctx);
 
     // Only point-light maps or an explicit diagnostic need the probe depth here.
@@ -2165,8 +2309,11 @@ static ID3D11Resource *GetResource(uint64_t view, ComPtr<ID3D11Resource> &resour
 // forgets what the light buffer's last pass left, for a pass that draws a scene into it again
 static void StartScene(bool ordinaryFrame=false)
 {
+    SceneCameraKnown = false;
+    SceneCopies = {};
     if(!ordinaryFrame)
     {
+        PreviousScene.frame = 0;
         DirectionCorrection.Clear();
         for(auto &map:CascadeMaps){map.NativeWrites=0;map.NativeWriteFrame=map.NativeWriteEpoch=0;}
     }
@@ -2552,6 +2699,36 @@ static bool IsFull(const CascadeMap &map)
     return map.Draws > 0 && map.Draws >= FULL_SHARE * map.DrawLevel;
 }
 
+// Each sun pass subtracts light independently. Mixing a saved projection with a
+// live one can make two passes subtract the same square, or leave a bright gap.
+// Use the game's complete set as long as ANY cascade is being drawn. A first
+// encounter has no trustworthy count because the caster draws preceded discovery.
+static bool CanFadeSavedSun()
+{
+    if (!SmoothIndoorTransition || SunShadowTarget != 0 || SunShadowShare <= 0.001f)
+        return false;
+    for (const auto &part : CascadeMaps)
+        if (!part.Resource || part.SeenFrame == SunFrame || part.Draws || !part.RowsKnown || !part.CopyView)
+            return false;
+    return true;
+}
+
+// Copies are staggered across frames. Share a single set of bounds in all three
+// passes, using exactly the projection saved with each texture for its four rows.
+static void RestoreSunRows(XMFLOAT4 *rows, const XMFLOAT3 &camera)
+{
+    for (size_t i = 0; i < std::size(CascadeMaps); ++i)
+    {
+        const auto &part = CascadeMaps[i];
+        for (size_t row = 4 * i; row < 4 * i + 4; ++row)
+        {
+            const XMFLOAT4 &saved = part.Rows[row];
+            rows[row] = { saved.x, saved.y, saved.z, saved.w + saved.x * (camera.x - part.RowsCamera.x)
+                + saved.y * (camera.y - part.RowsCamera.y) + saved.z * (camera.z - part.RowsCamera.z) };
+        }
+    }
+}
+
 // copies one of the game's textures with one level into copy, made again to match it, with a view like the game's
 static bool CopyGameTexture(ID3D11DeviceContext *ctx, ID3D11Resource *resource, ID3D11ShaderResourceView *view,
     ComPtr<ID3D11Texture2D> &copy, ComPtr<ID3D11ShaderResourceView> &copyView)
@@ -2688,7 +2865,16 @@ static bool EaseSunShadow(ID3D11DeviceContext *ctx, ComPtr<ID3D11ShaderResourceV
     D3D11_BUFFER_DESC desc;
     constants->GetDesc(&desc);
     const UINT start = firstConstant * 16;
-    const bool keptRows = !full && map.RowsKnown && map.CopyView && SmoothIndoorTransition && SunShadowShare > 0.001f;
+    // Prepare receivers before modifying constants. A missing depth view must
+    // leave the native projections paired with the native maps.
+    bool keptRows = false;
+    if (CanFadeSavedSun())
+    {
+        ComPtr<ID3D11ShaderResourceView> receiver, facing;
+        ctx->PSGetShaderResources(RECEIVER_DEPTH_SLOT, 1, &receiver);
+        ctx->PSGetShaderResources(FACING_SLOT, 1, &facing);
+        keptRows = BuildReceiverDepth(ctx, receiver.Get(), facing.Get(), camera);
+    }
     D3D11_MAPPED_SUBRESOURCE mapped;
     if (desc.Usage != D3D11_USAGE_DYNAMIC || !sun_state_policy::Window(firstConstant,constantCount,desc.ByteWidth,0,20)
         || FAILED(ctx->Map(constants.Get(), 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped)))
@@ -2696,8 +2882,7 @@ static bool EaseSunShadow(ID3D11DeviceContext *ctx, ComPtr<ID3D11ShaderResourceV
 
     auto *rows = reinterpret_cast<XMFLOAT4 *>(static_cast<uint8_t *>(mapped.pData) + start);
     bool copied = false;
-    // ponytail: one map copied a frame in turn keeps the copy cost to one map's size; a copy up to two frames old is
-    // kept at the start of the fade
+    // Keep the normal copy budget at one map per frame.
     if (full && SmoothIndoorTransition
         && (SunFrame % SUN_SHADER_COUNT == static_cast<uint64_t>(cascade) || !map.RowsKnown))
     {
@@ -2723,12 +2908,7 @@ static bool EaseSunShadow(ID3D11DeviceContext *ctx, ComPtr<ID3D11ShaderResourceV
     }
     // the rows take camera-relative positions, so a camera that has moved since moves the kept map by as much
     if (keptRows)
-        for (UINT row = 0; row < std::size(map.Rows); ++row)
-        {
-            const XMFLOAT4 &kept = map.Rows[row];
-            rows[row] = { kept.x, kept.y, kept.z, kept.w + kept.x * (camera.x - map.RowsCamera.x)
-                + kept.y * (camera.y - map.RowsCamera.y) + kept.z * (camera.z - map.RowsCamera.z) };
-        }
+        RestoreSunRows(rows, camera);
     const float gameStrength = rows[19].x;
     // every pass is drawn at the share, kept or not, so a pass that switches between the game's map and the copy keeps
     // its strength
@@ -2757,9 +2937,6 @@ static bool EaseSunShadow(ID3D11DeviceContext *ctx, ComPtr<ID3D11ShaderResourceV
     ComPtr<ID3D11ShaderResourceView> receiverView, facingView;
     ctx->PSGetShaderResources(RECEIVER_DEPTH_SLOT, 1, &receiverView);
     ctx->PSGetShaderResources(FACING_SLOT, 1, &facingView);
-    if (!BuildReceiverDepth(ctx, receiverView.Get(), facingView.Get(), camera))
-        return false;
-
     gameMap = mapView;
     gameReceivers = receiverView;
     gameFacing = facingView;
@@ -2856,7 +3033,7 @@ static bool BuildScaled(ID3D11DeviceContext1 *ctx, ID3D11ShaderResourceView *ima
 // makes HalfSunShadow the screen's size at the reduced resolution, rounded up
 static bool PrepareHalfSunShadow(ID3D11DeviceContext *ctx)
 {
-    const float scale = FindReducedScale(shadowmaps::ScreenHeight);
+    const float scale = FindSunScale(shadowmaps::ScreenWidth, shadowmaps::ScreenHeight);
     const UINT width = FindReducedSize(shadowmaps::ScreenWidth, scale);
     const UINT height = FindReducedSize(shadowmaps::ScreenHeight, scale);
     D3D11_TEXTURE2D_DESC desc = {};
@@ -2952,7 +3129,7 @@ static bool DrawSunPass(command_list *cmd, uint32_t vertices, uint32_t instances
     if ((capture::PixelClass.Bits & capture::CLASS_SUN_PASS) == 0)
         return false;
     const SunPass pass = { capture::PixelClass.SunImageSlot, capture::PixelClass.SunReplacement,
-        capture::PixelClass.SunCenteredFilter };
+        capture::PixelClass.SunCenteredFilter, capture::PixelClass.SunDistanceClip };
     const bool soften = softness > 0 && pass.Replacement >= 0;
     if (!fixWanted && !soften)
         return false;
@@ -2979,15 +3156,16 @@ static bool DrawSunPass(command_list *cmd, uint32_t vertices, uint32_t instances
     ComPtr<ID3D11PixelShader> gameShader;
     ComPtr<ID3D11Buffer> gameBuffer;
     UINT gameFirst = 0, gameCount = 0;
-    // up to 1440 lines the soft shadow is found at full resolution in the pass itself
-    const float scale = FindReducedScale(shadowmaps::ScreenHeight);
+    // A second, fractional pixel grid causes edges to crawl during a pan. Evaluate
+    // sun visibility at the receiver pixel through 4K, without changing AO resolution.
+    const float scale = FindSunScale(shadowmaps::ScreenWidth, shadowmaps::ScreenHeight);
     const bool half = soften && scale > 1 && PrepareHalfSunShadow(ctx.Get());
     if (soften)
     {
         ctx->PSGetShader(&gameShader, nullptr, nullptr);
         ctx->PSGetConstantBuffers1(SOFTNESS_SLOT, 1, &gameBuffer, &gameFirst, &gameCount);
         const float constants[4] = { softness * SUN_SPREAD_PER_SOFTNESS, pass.CenteredFilter ? 1.0f : 0.0f,
-            0, half ? scale : 0.0f };
+            pass.DistanceClip ? 1.0f : 0.0f, half ? scale : 0.0f };
         ctx->UpdateSubresource(SoftnessBuffer.Get(), 0, nullptr, constants, 0, 0);
         ID3D11Buffer *buffer = SoftnessBuffer.Get();
         ctx->PSSetConstantBuffers(SOFTNESS_SLOT, 1, &buffer);
@@ -3009,6 +3187,16 @@ static bool DrawSunPass(command_list *cmd, uint32_t vertices, uint32_t instances
     }
     cmd->draw(vertices, instances, firstVertex, firstInstance);
     StopTimer(ctx.Get(), SunTimer);
+    if (soften && capture::State == capture::Phase::Capturing && capture::Log)
+    {
+        fprintf(capture::Log, "  sun shadow filtered: cascade %d, softness %.3f, scale %.3f, centred %d, distance clip %d\n",
+            pass.Replacement, softness, half ? scale : 1.0f, pass.CenteredFilter ? 1 : 0, pass.DistanceClip ? 1 : 0);
+        // Normal light-buffer snapshots precede sunlight. The near pass is last
+        // in the captured EQ2 sequences. Retain that result on explicit captures.
+        ComPtr<ID3D11Texture2D> target;
+        if (pass.Replacement == 0 && CurrentTarget && SUCCEEDED(CurrentTarget->QueryInterface(IID_PPV_ARGS(&target))))
+            capture::AddSnapshot(ctx.Get(), target.Get(), "after-near-sun");
+    }
     if (half)
     {
         ID3D11ShaderResourceView *original = gameHalfView.Get();
@@ -3162,7 +3350,12 @@ static void OnAnyDraw(shadowmaps::BoundDraw &bound)
         shadowmaps::CurrentFrame.BaseRecords = 0;
     }
     LightBufferDrawn = true;
-    if (!WorldToClipKnown && (tq_world::Work.Point() || tq_world::Work.AO() || tq_world::Work.Sun()
+    // Temporal AA can run without the point-shadow pipeline. Reuse its camera
+    // when enabled and avoid allocating lamp buffers just to read a camera.
+    const bool temporal = ActiveAA == tq_aa::Mode::Temporal && !TemporalFailed && !SceneAAFailed;
+    if (temporal && !tq_world::Work.Point() && !SceneCameraKnown)
+        SceneCameraKnown = shadowmaps::ReadCameraPosition(ctx, SceneCamera);
+    if (!WorldToClipKnown && (temporal || tq_world::Work.Point() || tq_world::Work.AO() || tq_world::Work.Sun()
             || (tq_world::Work.Mask() & tq_world::CaptureWork) != 0))
         ReadWorldToClip(bound);
 }
@@ -3178,10 +3371,141 @@ static bool IsPartialView(shadowmaps::BoundDraw &bound)
         && (viewport.Width < shadowmaps::ScreenWidth || viewport.Height < shadowmaps::ScreenHeight);
 }
 
+// Only inspect native bindings for the exact pair of copy shaders. Other full-screen
+// draws include intermediate composites, inspection windows and the final HUD blit.
+static tq_aa::Copy ReadSceneCopy(shadowmaps::BoundDraw &bound, ComPtr<ID3D11PixelShader> &pixel)
+{
+    const auto &call = bound.Call;
+    if (call.Indexed || call.Count != 3 || call.Instances != 1 || call.First || call.FirstInstance
+        || !Processed || !ScreenTarget || !CurrentDepth || ShowOcclusion || !tq_world::Managed.Enabled()
+        || !(tq_world::Work.Mask() & (tq_world::EffectWork | tq_world::SceneWork)))
+        return {};
+
+    UINT count;
+    const auto &vp = bound.GetViewport(count);
+    if (count != 1 || vp.TopLeftX || vp.TopLeftY
+        || vp.Width != shadowmaps::ScreenWidth || vp.Height != shadowmaps::ScreenHeight)
+        return {};
+    const auto *blend = bound.GetBlend();
+    const auto *depth = bound.GetDepth();
+    if ((blend && (blend->AlphaToCoverageEnable || blend->RenderTarget[0].BlendEnable
+                   || (blend->RenderTarget[0].RenderTargetWriteMask & 7) != 7))
+        || !depth || depth->DepthEnable || depth->StencilEnable)
+        return {};
+
+    auto *ctx = bound.Context;
+    D3D11_PRIMITIVE_TOPOLOGY topology;
+    ctx->IAGetPrimitiveTopology(&topology);
+    ComPtr<ID3D11VertexShader> vertex;
+    ctx->VSGetShader(&vertex, nullptr, nullptr);
+    ctx->PSGetShader(&pixel, nullptr, nullptr);
+    if (topology != D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST || !vertex || !pixel
+        || reinterpret_cast<uintptr_t>(vertex.Get()) != capture::VertexShader
+        || reinterpret_cast<uintptr_t>(pixel.Get()) != capture::PixelShader)
+        return {};
+
+    ComPtr<ID3D11ShaderResourceView> input;
+    ComPtr<ID3D11RenderTargetView> output;
+    ComPtr<ID3D11DepthStencilView> dsv;
+    ctx->PSGetShaderResources(0, 1, &input);
+    ctx->OMGetRenderTargets(1, &output, &dsv);
+    if (!input || !output || !dsv)
+        return {};
+    ComPtr<ID3D11Resource> source, target, z;
+    input->GetResource(&source);
+    output->GetResource(&target);
+    dsv->GetResource(&z);
+    D3D11_TEXTURE2D_DESC size;
+    D3D11_SHADER_RESOURCE_VIEW_DESC from;
+    D3D11_RENDER_TARGET_VIEW_DESC to;
+    input->GetDesc(&from);
+    output->GetDesc(&to);
+    if (target.Get() != CurrentTarget || z.Get() != CurrentDepth || !IsScreenSized(z.Get(), size)
+        || !IsScreenSized(source.Get(), size) || from.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D
+        || to.ViewDimension != D3D11_RTV_DIMENSION_TEXTURE2D || from.Format != DXGI_FORMAT_B8G8R8A8_UNORM
+        || to.Format != from.Format)
+        return {};
+    return { reinterpret_cast<uintptr_t>(source.Get()), reinterpret_cast<uintptr_t>(target.Get()),
+        reinterpret_cast<uintptr_t>(z.Get()), size.Width, size.Height };
+}
+
+template<class Draw>
+static bool TrySceneAA(shadowmaps::BoundDraw &bound, Draw draw)
+{
+    if (ActiveAA == tq_aa::Mode::None || SceneCopies.applied || SceneAAFailed)
+        return false;
+    if (!(capture::PixelClass.Bits & capture::VertexClass.Bits & capture::CLASS_SCENE_COPY))
+    {
+        if (SceneCopies.first.source)
+            SceneCopies.first = {};
+        return false;
+    }
+    ComPtr<ID3D11PixelShader> native;
+    if (!SceneCopies.Observe(ReadSceneCopy(bound, native)))
+        return false;
+    auto *ctx = bound.Context;
+    if (!SceneAA)
+    {
+        // Leave early frames native while the shader worker is busy.
+        if (!SceneAAReady.load(std::memory_order_acquire))
+            return false;
+        ComPtr<ID3D11Device> dev;
+        ctx->GetDevice(&dev);
+        if (!SceneAACode || FAILED(dev->CreatePixelShader(SceneAACode->GetBufferPointer(),
+                SceneAACode->GetBufferSize(), nullptr, &SceneAA)))
+        {
+            // Leave other lighting passes running, even if the driver rejects the AA shader.
+            SceneAAFailed = true;
+            return false;
+        }
+    }
+    const bool temporal = ActiveAA == tq_aa::Mode::Temporal;
+    if (temporal && !TemporalAA && !TemporalFailed)
+    {
+        ComPtr<ID3D11Device> dev;
+        ctx->GetDevice(&dev);
+        TemporalFailed = !TemporalCode || FAILED(dev->CreatePixelShader(TemporalCode->GetBufferPointer(),
+            TemporalCode->GetBufferSize(), nullptr, &TemporalAA));
+    }
+    SceneCopies.applied = true;
+    ComPtr<ID3D11DeviceContext1> ctx1;
+    D3D11_TEXTURE2D_DESC depthDesc;
+    const auto now = temporal ? tq_aa::SceneHistory::Clock::now() : tq_aa::SceneHistory::Clock::time_point{};
+    const auto eye = tq_world::Work.Point() ? shadowmaps::Camera : SceneCamera;
+    const bool camera = tq_world::Work.Point()
+        ? shadowmaps::CameraFound && shadowmaps::CurrentFrame.CameraKnown : SceneCameraKnown;
+    const bool save = temporal && TemporalAA && DepthCopied && DepthCopyView && WorldToClipKnown && camera
+        && !XMMatrixIsNaN(WorldToClip) && !XMMatrixIsInfinite(WorldToClip)
+        && std::isfinite(eye.x) && std::isfinite(eye.y) && std::isfinite(eye.z)
+        && IsScreenSized(DepthCopy.Get(), depthDesc)
+        && SUCCEEDED(ctx->QueryInterface(IID_PPV_ARGS(&ctx1)))
+        && PreviousScene.Ensure(ctx, DepthCopy.Get(), DepthCopyView.Get());
+    tq_aa::Reprojection projection{};
+    const bool reuse = save && PreviousScene.Project(WorldToClip, eye, SunFrame, now, projection);
+    {
+        tq_aa::ScopedSceneInputs inputs;
+        if (reuse)
+            inputs.Bind(ctx1.Get(), PreviousScene, DepthCopyView.Get(), projection);
+        ctx->PSSetShader(reuse ? TemporalAA.Get() : SceneAA.Get(), nullptr, 0);
+        draw();
+        ctx->PSSetShader(native.Get(), nullptr, 0);
+    }
+    if (save)
+        PreviousScene.Save(ctx, CurrentTarget, DepthCopy.Get(), WorldToClip, eye, SunFrame, now);
+    else
+        PreviousScene.frame = 0;
+    if (capture::State == capture::Phase::Capturing && capture::Log)
+        fprintf(capture::Log, "--- scene anti-aliasing at draw %u before UI, %s\n", capture::DrawIndex,
+            reuse ? "temporal" : save ? "new history" : "spatial only");
+    return true;
+}
+
 // the light buffer's part of a game draw, run after shadows::HandleDraw's for the same draw
 static bool HandleDraw(command_list *cmd, shadowmaps::BoundDraw &bound)
 {
     if(!tq_world::Work.Tracking())return false;
+    if (TrySceneAA(bound, [cmd] { cmd->draw(3, 1, 0, 0); }))
+        return true;
     if (IsPartialView(bound))
         return false;
 
@@ -3279,6 +3603,8 @@ static void OnPresent(command_queue *, swapchain *chain, const rect *, const rec
     FinishTimer(immediate.Get(), LampTimer);
     FinishTimer(immediate.Get(), shadowmaps::MapTimer);
     shadowmaps::TimerFrame = (shadowmaps::TimerFrame + 1) % GpuTimer::FRAMES;
+    shadowmaps::NextGpuSample(lighting_diagnostics::Recording || lighting_diagnostics::RecordRequested.load()
+        || capture::State == capture::Phase::Capturing || shadowmaps::CpuProfileEnabled.load());
     D3D11_TEXTURE2D_DESC desc;
     if (LightBuffer && ((!LightBufferDrawn && ++UndrawnFrames > LIGHT_BUFFER_LIFETIME)
         || !IsScreenSized(LightBuffer.Get(), desc)))
@@ -3313,9 +3639,13 @@ static void OnPresent(command_queue *, swapchain *chain, const rect *, const rec
     StartScene(true);
 }
 
-static void SuspendScene()
+static void SuspendScene(bool keepPointHistory=false)
 {
-    ReleaseLightBuffer();
+    PreviousScene = {};
+    if(keepPointHistory) {
+        ResetSunHistory();
+        LightBufferDepth.Reset();
+    } else ReleaseLightBuffer();
     tq_sun::ResetConstants();
     CurrentTarget=nullptr;CurrentDepth=nullptr;ScreenTarget=false;
     FrameTargets.clear();LightBufferDrawn=false;SunMasterActive=false;
@@ -3324,12 +3654,35 @@ static void SuspendScene()
     ThisFrame={};StartScene();
 }
 
+static bool CanCompareLights()
+{
+    if(!LightBuffer || !HistoryCount || !shadowmaps::LastCameraKnown ||
+        shadowmaps::FramesWithoutCamera || shadowmaps::CreateFailed || CreateFailed) return false;
+    const auto &last=History[(HistoryCount-1)%HISTORY_FRAMES];
+    return last.Drawn && last.WorldToClipKnown && last.LightBuffer==LightBuffer.Get() &&
+        !last.LightBufferReleased && !last.LightBufferSet;
+}
+
+// Observe only the identity of the native target during Original. Never
+// record draws, modify bindings or run lighting passes in this branch.
+static void TrackTargets(command_list *cmd, uint32_t count, const resource_view *targets, resource_view depth)
+{
+    if(tq_world::Work.Tracking()) {
+        tq_world::Guard<&OnBindRenderTargets>::Call(cmd,count,targets,depth);
+        return;
+    }
+    if(!tq_world::Comparison.Active() || !count || !targets || !targets[0].handle ||
+        !tq_world::Accept(cmd)) return;
+    ComPtr<ID3D11Resource> bound;
+    tq_world::Comparison.Observe(reinterpret_cast<uintptr_t>(GetResource(targets[0].handle,bound)));
+}
+
 static void Register()
 {
     reshade::register_event<reshade::addon_event::init_pipeline>(&tq_world::Guard<&OnInitPipeline>::Call);
     reshade::register_event<reshade::addon_event::destroy_device>(&tq_world::Guard<&OnDestroyDevice>::Call);
     reshade::register_event<reshade::addon_event::destroy_resource>(&tq_world::Guard<&OnDestroyResource>::Call);
-    reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(&tq_world::WorkGuard<&OnBindRenderTargets>::Call);
+    reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(&TrackTargets);
     reshade::register_event<reshade::addon_event::present>(&tq_world::Guard<&OnPresent>::Call);
 }
 }

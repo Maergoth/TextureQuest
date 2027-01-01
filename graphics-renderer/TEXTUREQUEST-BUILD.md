@@ -1,4 +1,14 @@
-# Renderer 1.13.19 lighting quality release
+# Renderer 1.13.34
+
+Use the build flags below with `/Brepro` for the compiler and linker. The
+renderer and launcher share the AA choice in the quality preset settings.
+Run `tools/generate_quality_presets.py --check` before building. Current
+release hashes and source files are recorded in `RELEASE-SOURCE.json`.
+The native checks cover lighting comparisons, lamp and sun shadows,
+scene AA and temporal reprojection. Controlled results do not establish
+an in-game frame rate or guarantee flicker-free shadows.
+
+## Renderer 1.13.19 lighting quality release
 
 Built from local 1.13.18 (3842bbd0), with its 150 ms shadow crossfade and retained
 history pools removed. The qualified 1.13.17 object/particle observations and

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <share.h>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -85,7 +86,10 @@ public:
         std::filesystem::create_directories(folder, error);
         if (error) { Error = "Cannot create performance log directory"; return false; }
         const auto path = folder / name;
-        if (_wfopen_s(&File, path.c_str(), L"wx") != 0 || !File) { Error = "Cannot create performance CSV"; return false; }
+        // Preserve exclusive creation and single-writer ownership while allowing
+        // the flushed portion to be inspected during play.
+        File = _wfsopen(path.c_str(), L"wx", _SH_DENYWR);
+        if (!File) { Error = "Cannot create performance CSV"; return false; }
         Path = path.string(); LastFlush = Clock::now();
         Buffer = "utc,elapsed_ms,event,mode,epoch,frame,warmup,valid,gpu_lighting_ms,present_interval_ms,light_count,width,height,fallback,dropped_log_rows,settings_id,shadow_snapshot_frame,shadow_count_window_frames,shadow_count_window_ms,shadow_gpu_ms_smoothed,shadow_gpu_smoothed_available,shadow_cpu_ms_last_second_mean,shadow_static_cpu_ms_last_second_mean,shadow_maps_built,shadow_static_caster_draws,particle_refinement_cubes,particle_refinement_pixel_units\n";
         Buffer.reserve(256 * 1024);
@@ -166,6 +170,20 @@ inline void LogShadowMapsSnapshot(uint64_t sourceFrame, unsigned windowFrames, d
         mapsBuilt, staticCasterDraws, refinementCubes, refinementPixelUnits);
     Writer.Push(line);
 }
+
+// Report slow shadow work independently of the whole frame. Like CSV flush
+// timings these rows use the interval column and never enter the GPU summary.
+struct ShadowWorkTimer
+{
+    Clock::time_point start = Recording ? Clock::now() : Clock::time_point{};
+    ~ShadowWorkTimer()
+    {
+        if (start == Clock::time_point{} || !Recording) return;
+        const auto ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        if (ms >= 8.0)
+            Log("shadow_work_cpu_ms", CurrentEpoch(), Frame, Warming(), false, -1, ms, 0, 0, 0, false);
+    }
+};
 
 struct Query
 {

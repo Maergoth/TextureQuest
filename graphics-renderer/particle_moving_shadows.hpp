@@ -1,6 +1,6 @@
 #pragma once
 // Included within shadowmaps, after DrawInstancedMoving. Separate from native
-// sixteen 512px maps: every selected particle light can shadow retained characters.
+// nearest sixteen slots: only render a fallback when the high-resolution map is absent.
 namespace particle_moving
 {
 constexpr UINT Cubes=32,Banks=4,FaceSize=256,Slices=Cubes*6,Capacity=Cubes*Banks;
@@ -17,7 +17,7 @@ struct Bank
 struct Mapping
 {
     uint64_t key=0,epoch=0,frame=UINT64_MAX;
-    XMFLOAT3 position{};float radius=0,sourceRadius=0;bool valid=false;
+    XMFLOAT3 position{};float radius=0,sourceRadius=0;bool valid=false,nativeOnly=false;
 };
 static std::array<Bank,Banks> Pool;
 static std::array<Mapping,Capacity> Maps;
@@ -66,7 +66,7 @@ static int Binding(int slot,const Light &light)
     for(unsigned p=0;p<Capacity;++p)
     {
         const auto &m=Maps[p];
-        if(m.valid&&m.key==SlotLights[slot]&&m.epoch==SourceEpoch&&m.frame+1==FrameNumber
+        if(m.valid&&!m.nativeOnly&&m.key==SlotLights[slot]&&m.epoch==SourceEpoch&&m.frame+1==FrameNumber
             &&m.position.x==light.BuiltPosition.x&&m.position.y==light.BuiltPosition.y&&m.position.z==light.BuiltPosition.z
             &&m.radius==light.Radius&&m.sourceRadius==light.BuiltParticleSourceRadius&&Pool[p/Cubes].view)return static_cast<int>(p);
     }
@@ -77,7 +77,7 @@ static void Draw(ID3D11DeviceContext1 *ctx,const std::vector<std::optional<const
     Eligible=Ready=MeshesDrawn=FacesDrawn=0;
     if(!Requested||!MovingShadows||!CameraFound||MovingCasters.empty())
     {for(auto &bank:Pool)bank={};Maps={};return;}
-    struct Work {uint64_t key;Light *light;int physical=-1;double priority=0;std::vector<std::tuple<const MovingCaster *,XMFLOAT3,float>> nearby;};
+    struct Work {uint64_t key;Light *light;int physical=-1;double priority=0;std::vector<std::tuple<const MovingCaster *,XMFLOAT3,float>> nearby;bool nativeOnly=false;};
     std::vector<Work> work;
     for(int slot=0;slot<MAX_LIGHTS;++slot)
     {
@@ -85,6 +85,7 @@ static void Draw(ID3D11DeviceContext1 *ctx,const std::vector<std::optional<const
         if(!SlotActive[slot]||it==Lights.end())continue;auto &light=it->second;
         if(!light.Particle||!light.GlowShown||!light.BuiltFrame||light.LastSeen!=FrameNumber)continue;
         Work item{it->first,&light,-1,0,{}};
+        item.nativeOnly = slot < SIZE_STARTS[1] && MovingMapUsed[slot];
         for(const auto &caster:MovingCasters)
         {
             if(caster.Index>=worldMeshes.size()||caster.Index>=MAX_MOVING||size_t(caster.Index)*12+12>MovingWorlds.size()||SeeThroughMeshes.contains(caster.Mesh.Key))continue;
@@ -119,10 +120,24 @@ static void Draw(ID3D11DeviceContext1 *ctx,const std::vector<std::optional<const
     for(auto &w:work)for(unsigned p=0;p<Capacity;++p)if(old[p].key==w.key&&old[p].epoch==SourceEpoch)
     {w.physical=static_cast<int>(p);used[p]=true;break;}
     for(auto &w:work)if(w.physical<0)for(unsigned p=0;p<Capacity;++p)if(!used[p]){used[p]=true;w.physical=static_cast<int>(p);break;}
+    // DrawMovingMaps has already rendered the nearest active slots. DrawLights
+    // exclusively samples that higher-resolution cube. Preserve their priority
+    // and slot ownership so this optimization never changes the shadow budget.
+    // No bank SRV can be returned for a skipped cube, even if a slot changes.
+    for (const auto &w : work)
+        if (w.nativeOnly)
+        {
+            auto &m = Maps[unsigned(w.physical)];
+            m.key = w.key;
+            m.epoch = SourceEpoch;
+            m.frame = FrameNumber;
+            m.valid = m.nativeOnly = true;
+            ++Ready;
+        }
     ComPtr<ID3D11Device>dev;ctx->GetDevice(&dev);
     for(unsigned bi=0;bi<Banks;++bi)
     {
-        const bool wanted=std::any_of(work.begin(),work.end(),[bi](const Work&w){return unsigned(w.physical)/Cubes==bi;});
+        const bool wanted=std::any_of(work.begin(),work.end(),[bi](const Work&w){return !w.nativeOnly&&unsigned(w.physical)/Cubes==bi;});
         if(!wanted){Pool[bi]={};continue;}if(!EnsureBank(dev.Get(),bi))continue;auto &bank=Pool[bi];
         const bool instanced=InstancedCasterShader&&bank.arrayView;
         particle_source_shadow::ParametersArray sourceParameters{};
@@ -134,7 +149,7 @@ static void Draw(ID3D11DeviceContext1 *ctx,const std::vector<std::optional<const
         ID3D11Buffer *offset=CameraOffsetBuffer.Get();ctx->VSSetConstantBuffers(3,1,&offset);
         ID3D11ShaderResourceView *worlds=MovingWorldView.Get();ctx->VSSetShaderResources(13,1,&worlds);
         if(!instanced){ctx->VSSetShader(MovingCasterShader.Get(),nullptr,0);ID3D11Buffer*c=MovingConstantsBuffer.Get();ctx->VSSetConstantBuffers(0,1,&c);}
-        for(auto &w:work)if(unsigned(w.physical)/Cubes==bi)
+        for(auto &w:work)if(!w.nativeOnly&&unsigned(w.physical)/Cubes==bi)
         {
             const unsigned cube=unsigned(w.physical)%Cubes;const auto &light=*w.light;const XMVECTOR eye=XMLoadFloat3(&light.BuiltPosition);
             sourceParameters[cube]=particle_source_shadow::Parameters(light,FaceSize);

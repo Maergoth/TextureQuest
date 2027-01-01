@@ -169,18 +169,31 @@ V7_GRAPHICS_DEFAULT_PROFILES = {
     name: ('texturequest-' + name + '-settings-v7', dict(GRAPHICS_CORE_DEFAULTS))
     for name in _GRAPHICS_PROFILE_NAMES
 }
-from texturequest_quality import values as _quality_values, fresh_values as _quality_fresh_values, SUN_ENABLE
-GRAPHICS_WORLD_DEFAULTS = _quality_fresh_values()
-GRAPHICS_WORLD_DEFAULTS.update({key: value for key, value in _quality_values('Low').items() if key != SUN_ENABLE})
-GRAPHICS_DEFAULT_PROFILES = {
+# v8 changed the fresh particle radius only. Never reinterpret an old journal
+# using a later tier's switches or budget values.
+V8_GRAPHICS_WORLD_DEFAULTS = dict(V7_GRAPHICS_WORLD_DEFAULTS)
+V8_GRAPHICS_WORLD_DEFAULTS[('EQ2Graphics', 'ParticleLightRadiusV2')] = '3.2'
+V8_GRAPHICS_DEFAULT_PROFILES = {
     name: ('texturequest-' + name + '-settings-v8', dict(GRAPHICS_CORE_DEFAULTS))
     for name in _GRAPHICS_PROFILE_NAMES
 }
+from texturequest_quality import (values as _quality_values, fresh_values as _quality_fresh_values,
+                                  SUN_ENABLE, SCENE_AA, OLD_LOW_ENABLED, legacy_low)
+GRAPHICS_WORLD_DEFAULTS = _quality_fresh_values()
+GRAPHICS_WORLD_DEFAULTS.update({key: value for key, value in _quality_values('Low').items()
+                                if key != SUN_ENABLE})
+GRAPHICS_DEFAULT_PROFILES = {
+    name: ('texturequest-' + name + '-settings-v9', dict(GRAPHICS_CORE_DEFAULTS))
+    for name in _GRAPHICS_PROFILE_NAMES
+}
+WORLD_V9 = frozenset(schema for name, (schema, _) in GRAPHICS_DEFAULT_PROFILES.items()
+                     if '-world' in name)
 for _profiles, _world in ((V3_GRAPHICS_DEFAULT_PROFILES, V3_GRAPHICS_WORLD_DEFAULTS),
                           (V4_GRAPHICS_DEFAULT_PROFILES, V4_GRAPHICS_WORLD_DEFAULTS),
                           (V5_GRAPHICS_DEFAULT_PROFILES, V5_GRAPHICS_WORLD_DEFAULTS),
                           (V6_GRAPHICS_DEFAULT_PROFILES, V6_GRAPHICS_WORLD_DEFAULTS),
                           (V7_GRAPHICS_DEFAULT_PROFILES, V7_GRAPHICS_WORLD_DEFAULTS),
+                          (V8_GRAPHICS_DEFAULT_PROFILES, V8_GRAPHICS_WORLD_DEFAULTS),
                           (GRAPHICS_DEFAULT_PROFILES, GRAPHICS_WORLD_DEFAULTS)):
     for _profile in _profiles:
         _schema, _values = _profiles[_profile]
@@ -190,7 +203,7 @@ GRAPHICS_DEFAULT_SCHEMAS = {schema: values
     for profiles in (LEGACY_GRAPHICS_DEFAULT_PROFILES, V2_GRAPHICS_DEFAULT_PROFILES,
                      V3_GRAPHICS_DEFAULT_PROFILES, V4_GRAPHICS_DEFAULT_PROFILES,
                      V5_GRAPHICS_DEFAULT_PROFILES, V6_GRAPHICS_DEFAULT_PROFILES,
-                     V7_GRAPHICS_DEFAULT_PROFILES, GRAPHICS_DEFAULT_PROFILES)
+                     V7_GRAPHICS_DEFAULT_PROFILES, V8_GRAPHICS_DEFAULT_PROFILES, GRAPHICS_DEFAULT_PROFILES)
     for schema, values in profiles.values()}
 
 
@@ -292,6 +305,12 @@ def prepare_dlss_config(raw, *, profile='feeder'):
     if any(len(indices) > 1 for indices in rows.values()):
         raise ValueError('Duplicate affected DLSS settings; settings preserved.')
     preserved = _preserved_graphics_defaults(lines, values) if seed_only else set()
+    migrate = schema in WORLD_V9 and legacy_low(lines)
+    if schema in WORLD_V9 and not migrate and any(indices for (section, _), indices in rows.items()
+                                                 if section == 'EQ2Graphics'):
+        # The renderer derives a missing AA choice from the actual saved tier.
+        # Never write Low's AA into an existing Medium, High, Max or Custom profile.
+        preserved.add(SCENE_AA)
     newline = next((_ending(line)[1] for line in lines if _ending(line)[1]), '\r\n')
     original_tail = _ending(lines[-1])[0] if lines else None
     original_unterminated = bool(lines and not _ending(lines[-1])[1])
@@ -300,9 +319,10 @@ def prepare_dlss_config(raw, *, profile='feeder'):
         if key in preserved: continue
         rows, sections = _parse(lines, values, casefold=seed_only)
         before = lines[rows[key][0]] if rows[key] else None
-        # Existing component choices belong to the user. A launcher refresh
-        # supplies absent defaults but never resets their in-game controls.
-        if before is not None and (seed_only or profile == 'aio2' and key in AIO_CONTROL_KEYS):
+        # The only update to an existing world feature is the three previously
+        # enabled switches in a complete, unmodified legacy Low selection.
+        if before is not None and ((seed_only and not (migrate and key in OLD_LOW_ENABLED))
+                                   or profile == 'aio2' and key in AIO_CONTROL_KEYS):
             continue
         value = _value(key, before, values)
         after = (_replace_value(before, value, scalar=values[key] is not None) if before is not None
@@ -352,26 +372,39 @@ def _validate(journal):
         raise ValueError('Invalid DLSS section ownership.')
     changes = journal['changes']
     if type(changes) is not list or len(changes) > len(values): raise ValueError('Invalid DLSS changes.')
-    seen = set()
+    seen, migrated = set(), set()
     for change in changes:
         if type(change) is not dict or set(change) != {'section', 'key', 'before', 'after'}:
             raise ValueError('Invalid DLSS changed key.')
         key = (change['section'], change['key'])
         if key not in values or key in seen: raise ValueError('Unknown DLSS changed key.')
         seen.add(key)
+        legacy_switch = (journal['schema'] in WORLD_V9 and key in OLD_LOW_ENABLED
+                         and change['before'] is not None)
         for field in ('before', 'after'):
             line = change[field]
             if line is None and field == 'before': continue
             if (type(line) is not str or len(line.encode()) > MAX_INI_BYTES or '\x00' in line or
-                    any(c in _ending(line)[0] for c in '\r\n') or not _assignment(line) or _assignment(line)[0] != key[1]):
+                    any(c in _ending(line)[0] for c in '\r\n') or not _assignment(line) or
+                    (_assignment(line)[0] != key[1] and not
+                     (legacy_switch and _assignment(line)[0].casefold() == key[1].casefold()))):
                 raise ValueError('Invalid DLSS changed line.')
-        if journal['schema'] in GRAPHICS_DEFAULT_SCHEMAS and change['before'] is not None:
+        if legacy_switch:
+            # Reject arbitrary before-lines even if a journal has been re-sealed.
+            original = _assignment(change['before'])[2].split(';', 1)[0].split('#', 1)[0].strip()
+            if (original != '1' or values[key] != '0' or
+                    change['after'] != _replace_value(change['before'], '0', scalar=True)):
+                raise ValueError('Invalid legacy Low switch migration.')
+            migrated.add(key)
+        elif journal['schema'] in GRAPHICS_DEFAULT_SCHEMAS and change['before'] is not None:
             raise ValueError('Graphics default lease cannot overwrite an existing value.')
         expected = _value(key, change['before'], values)
         after_value = _assignment(change['after'])[2].strip(' \t')
         if values[key] is not None and change['before'] is not None:
             expected = _assignment(_replace_value(change['before'], expected, scalar=True))[2].strip(' \t')
         if after_value != expected: raise ValueError('DLSS after-value is not owned.')
+    if migrated and migrated != OLD_LOW_ENABLED:
+        raise ValueError('Incomplete legacy Low switch migration.')
     bridge = journal['tail_bridge']
     if bridge is not None and (type(bridge) is not dict or set(bridge) != {'sha256', 'newline'} or
             type(bridge['sha256']) is not str or not re.fullmatch('[a-f0-9]{64}', bridge['sha256']) or

@@ -1,24 +1,27 @@
 {
   "schema": "texturequest-quality-presets-v1",
-  "version": 5,
+  "version": 7,
   "default": "Low",
   "hardware_guidance": "Starting points for these GPU classes, not benchmarked FPS guarantees. Resolution, crowd size and other clients affect cost.",
   "presets": [
     {
       "name": "Low",
       "target": "RTX 2060",
-      "description": "Static point-light shadows, ambient occlusion and 16x filtering; particle lights and character shadows off.",
+      "description": "Texture and material map swaps only. TextureQuest lighting, shadows, anti-aliasing, surface colour and filtering overrides are off.",
       "settings": {
         "EQ2Graphics": {
-          "AnisotropicFiltering": true,
+          "AnisotropicFiltering": false,
           "Anisotropy": 16,
-          "PointLightShadows": true,
+          "SceneAA": 0,
+          "SmoothInterfaceText": false,
+          "SurfaceSaturation": 0.0,
+          "PointLightShadows": false,
           "CharacterShadows": false,
           "EmissiveLights": false,
           "EmissiveParticles": false,
           "EmissiveObjects": false,
           "SmoothEmissiveLighting": false,
-          "AmbientOcclusion": true,
+          "AmbientOcclusion": false,
           "SunLighting": false,
           "ShadowedLights": 64,
           "EmissiveLightLimit": 64,
@@ -31,11 +34,12 @@
     {
       "name": "Medium",
       "target": "RTX 3070",
-      "description": "Character shadows and object emission; particle lights off, with one-quarter Max light budgets.",
+      "description": "Spatial anti-aliasing, ambient occlusion, character shadows and object emission. Particle and sun lighting are off. Up to 128 lights with 512-pixel moving shadow faces.",
       "settings": {
         "EQ2Graphics": {
           "AnisotropicFiltering": true,
           "Anisotropy": 16,
+          "SceneAA": 1,
           "PointLightShadows": true,
           "CharacterShadows": true,
           "EmissiveLights": true,
@@ -55,11 +59,12 @@
     {
       "name": "High",
       "target": "RTX 4080",
-      "description": "All lighting features enabled with half Max light and particle-shadow budgets.",
+      "description": "Spatial anti-aliasing and all lighting features. Up to 256 lights, 64 particle shadows and 768-pixel moving shadow faces.",
       "settings": {
         "EQ2Graphics": {
           "AnisotropicFiltering": true,
           "Anisotropy": 16,
+          "SceneAA": 1,
           "PointLightShadows": true,
           "CharacterShadows": true,
           "EmissiveLights": true,
@@ -79,11 +84,12 @@
     {
       "name": "Max",
       "target": "RTX 5090",
-      "description": "All lighting features enabled with the highest supported light and particle-shadow budgets.",
+      "description": "Temporal anti-aliasing and all lighting features. Up to 512 lights and 128 particle shadows with 1024-pixel moving shadow faces.",
       "settings": {
         "EQ2Graphics": {
           "AnisotropicFiltering": true,
           "Anisotropy": 16,
+          "SceneAA": 2,
           "PointLightShadows": true,
           "CharacterShadows": true,
           "EmissiveLights": true,
@@ -101,10 +107,9 @@
       }
     }
   ],
-  "ownership": "Presets change feature switches and rendering budgets; appearance values are initialized separately for fresh profiles and are preserved when choosing a preset.",
+  "ownership": "Presets change feature switches and rendering budgets. Low pauses surface colour and interface smoothing until another tier is selected. Frame generation and neural rendering remain independent.",
   "fresh_defaults": {
     "EQ2Graphics": {
-      "SmoothInterfaceText": false,
       "ShadowStrength": 1.0,
       "PointShadowSoftness": 1.6,
       "OwnLampShaders": false,
@@ -115,7 +120,6 @@
       "PaintedEmissionKept": 1.0,
       "OcclusionRadius": 0.35,
       "OcclusionStrength": 1.25,
-      "SurfaceSaturation": 0.0,
       "SunSoftness": 0.0,
       "SunShadowMode": 0,
       "SunShadowDirectionFix": false,

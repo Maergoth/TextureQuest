@@ -66,7 +66,7 @@ static const std::regex SUN_DIRECTION_PATTERN(R"(dp3 r\d\.\w, r\d\.xyzx, cb0\[13
 
 // the vertex shader repeats the game's position transform exactly, so the game's equal depth test passes
 // split into several literals, since the compiler limits each literal to about 16 KB
-constexpr const char *SHADOW_SHADER = R"(
+static const std::string SHADOW_SHADER_SOURCE = std::string{R"(
 cbuffer cb : register(b0) { float4 c[1024]; };
 cbuffer sb : register(b1) { float4 s[11]; };
 cbuffer LightTable : register(b2)
@@ -88,76 +88,21 @@ TextureCubeArray<float> MovingMaps : register(t12);
 SamplerComparisonState Compare : register(s15);
 SamplerState PointSampler : register(s14);
 
-static const float2 POISSON[16] = {
-    float2(-0.94201624, -0.39906216), float2(0.94558609, -0.76890725), float2(-0.09418410, -0.92938870),
-    float2(0.34495938, 0.29387760), float2(-0.91588581, 0.45771432), float2(-0.81544232, -0.87912464),
-    float2(-0.38277543, 0.27676845), float2(0.97484398, 0.75648379), float2(0.44323325, -0.97511554),
-    float2(0.53742981, -0.47373420), float2(-0.26496911, -0.41893023), float2(0.79197514, 0.19090188),
-    float2(-0.24188840, 0.99706507), float2(-0.81409955, 0.91437590), float2(0.19984126, 0.78641367),
-    float2(0.14383161, -0.14100790) };
-
-float LinearDepth(float depth, float nearPlane, float farPlane)
-{
-    return nearPlane * farPlane / (farPlane - depth * (farPlane - nearPlane));
-}
-
+)"} + shadowmaps::LAMP_FILTER + R"(
 float DeviceDepth(float along, float nearPlane, float farPlane)
 {
     return farPlane / (farPlane - nearPlane) - farPlane * nearPlane / ((farPlane - nearPlane) * along);
 }
 
 // the sun shadow's soft-edge limits, in world units: how far behind a caster the search for it reaches, and the widest edge
-static const float SEARCH_DISTANCE = 20;
-static const float MAX_SOFT_UNITS = 1;
-
-// contact-hardening soft shadow, on the sun's scale: finds the average distance to whatever blocks the light, then
-// filters over a disc at the pixel that widens by Softness.x per world unit the pixel is behind it
 float SoftShadow(TextureCubeArray<float> maps, float3 toPixel, float slot, float along, float nearPlane, float farPlane,
     float2 pixel)
 {
-    float spread = Softness.x;
     float3 direction = normalize(toPixel);
-    if (spread <= 0)
-        return maps.SampleCmpLevelZero(Compare, float4(direction, slot), DeviceDepth(along, nearPlane, farPlane));
-
-    float3 up = abs(direction.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
-    float3 tangent = normalize(cross(up, direction));
-    float3 bitangent = cross(direction, tangent);
-    float angle = 6.2831853 * frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
-    float2x2 rotation = float2x2(cos(angle), -sin(angle), sin(angle), cos(angle));
-
-    // radii are world units at the pixel, turned into offsets of the direction to it
-    float searchRadius = Softness.y > 0.5 ? min(spread * 2 / along, 0.2)
-        : min(spread * SEARCH_DISTANCE, MAX_SOFT_UNITS) / along;
-    float blockerSum = 0;
-    float blockerCount = 0;
-    [unroll]
-    for (int n = 0; n < 16; ++n)
-    {
-        float2 offset = mul(rotation, POISSON[n]) * searchRadius;
-        float3 sampleDirection = direction + tangent * offset.x + bitangent * offset.y;
-        float blocker = LinearDepth(maps.SampleLevel(PointSampler, float4(sampleDirection, slot), 0), nearPlane, farPlane);
-        if (blocker < along)
-        {
-            blockerSum += blocker;
-            blockerCount += 1;
-        }
-    }
-    if (blockerCount == 0)
-        return 1;
-
-    float blockerDistance = blockerSum / blockerCount;
-    float penumbra = Softness.y > 0.5 ? clamp(spread * (along - blockerDistance) / (blockerDistance * along), 0.0015, 0.15)
-        : max(min(spread * (along - blockerDistance), MAX_SOFT_UNITS) / along, 0.0015);
-    float reference = DeviceDepth(along, nearPlane, farPlane);
-    float lit = 0;
-    [unroll]
-    for (int m = 0; m < 16; ++m)
-    {
-        float2 offset = mul(rotation, POISSON[m]) * penumbra;
-        lit += maps.SampleCmpLevelZero(Compare, float4(direction + tangent * offset.x + bitangent * offset.y, slot), reference);
-    }
-    return lit / 16;
+    float3 tangent, bitangent;
+    LampFrame(direction, tangent, bitangent);
+    return LampPCSS(maps, PointSampler, Compare, direction, tangent, bitangent, slot, DeviceDepth(along, nearPlane, farPlane),
+        along, nearPlane, farPlane, Softness.x, Softness.y > 0.5, true);
 }
 
 // the surface's normal at the pixel, from how its position changes between neighbouring pixels; zero where that is unknown
@@ -182,7 +127,8 @@ float FindLitIn(TextureCubeArray<float> maps, float3 worldPosition, float3 norma
     // the draw binds the array of its light's map size, so the cube is the slot's place in that array
     float layer = slot < MIDDLE_START ? slot : slot < FAR_START ? slot - MIDDLE_START
         : slot < EXTRA_START ? slot - FAR_START : slot - EXTRA_START;
-    float faceSize = slot < MIDDLE_START ? MOVING_FACE_SIZE : slot < FAR_START ? MIDDLE_FACE_SIZE : FAR_FACE_SIZE;
+    float nearSize = Moving[(int)slot].x > 0 ? min(Params.y, Softness.z) : Softness.z;
+    float faceSize = slot < MIDDLE_START ? nearSize : slot < FAR_START ? MIDDLE_FACE_SIZE : FAR_FACE_SIZE;
     float texel = 2 * lightDistance / faceSize;
     worldPosition += (facing < 0 ? -normal : normal) * texel * (1 + 2 * (1 - abs(facing)));
     float3 toPixel = worldPosition - lightPosition;
@@ -272,12 +218,10 @@ float4 window_main(Interpolants i) : SV_Target
         discard;
 
     float reference = (dot(WindowRows[2], position) - WindowParams.x) * WindowParams.z;
-    float angle = 6.2831853 * frac(52.9829189 * frac(dot(i.position.xy, float2(0.06711056, 0.00583715))));
-    float2x2 rotation = float2x2(cos(angle), -sin(angle), sin(angle), cos(angle));
     float lit = 0;
     [unroll]
     for (int n = 0; n < 16; ++n)
-        lit += WindowMap.SampleCmpLevelZero(Compare, uv + mul(rotation, POISSON[n]) * WindowParams.y, reference);
+        lit += WindowMap.SampleCmpLevelZero(Compare, uv + POISSON[n] * WindowParams.y, reference);
     lit /= 16;
     if (showColours)
         return float4(1 - lit, lit, 0, 1);
@@ -329,9 +273,12 @@ float2 Project(float4 coordinates)
 // samples a texture stage, which the game binds as either a 2D texture with projected coordinates or a cube map
 float4 SampleStage(Texture2D flat, TextureCube cube, SamplerState stageSampler, float4 coordinates, bool isFlat)
 {
+    float4 result = 0;
     if (isFlat)
-        return flat.Sample(stageSampler, Project(coordinates));
-    return cube.Sample(stageSampler, coordinates.xyz);
+        result = flat.Sample(stageSampler, Project(coordinates));
+    else
+        result = cube.Sample(stageSampler, coordinates.xyz);
+    return result;
 }
 
 // discards the pixel when the game's alpha test is on and the alpha fails it; s[0] holds the test's on flag, reference
@@ -985,6 +932,7 @@ float4 lamps_culled(float4 position : SV_Position) : SV_Target
     return float4(sum, 1);
 }
 )";
+static const char *const SHADOW_SHADER = SHADOW_SHADER_SOURCE.c_str();
 
 // the game's lamp pixel shaders that have a replacement, by the hash of their code, with the first of the two stages
 // whose textures fade the light, across its horizontal disc and then along its vertical strip, or -1 for the first pass
@@ -1235,6 +1183,8 @@ static void OnInitPipeline(device *, pipeline_layout, uint32_t count, const pipe
             const auto &desc = *static_cast<const shader_desc *>(subobjects[i].data);
             const uint64_t hash = capture::HashCode(desc.code, desc.code_size);
             particle_emission::RememberShader(hash,handle.handle,true);
+            if (hash == tq_aa::CopyVertex)
+                capture::AddClass(handle.handle, capture::CLASS_SCENE_COPY);
             glow::ClassifyPaintedVertex(hash, handle.handle);
             if (projected_shadow_policy::AdmittedVertex(hash))
                 capture::AddClass(handle.handle, capture::CLASS_PROJECTED_LIGHT);
@@ -1264,6 +1214,8 @@ static void OnInitPipeline(device *, pipeline_layout, uint32_t count, const pipe
                 capture::AddClass(handle.handle, capture::CLASS_SUN_PIXEL);
             const uint64_t hash = capture::HashCode(desc.code, desc.code_size);
             particle_emission::RememberShader(hash,handle.handle,false);
+            if (hash == tq_aa::CopyPixel)
+                capture::AddClass(handle.handle, capture::CLASS_SCENE_COPY);
             for (size_t index = 0; index < LAMP_SHADER_COUNT; ++index)
                 if (LAMP_SHADERS[index].Hash == hash)
                 {
@@ -1363,8 +1315,6 @@ static ComPtr<ID3DBlob> CompileShader(const ShaderEntry &shader)
 {
     char lightCount[8];
     sprintf_s(lightCount, "%d", shadowmaps::MAX_LIGHTS);
-    char movingFaceSize[16];
-    sprintf_s(movingFaceSize, "%u", shadowmaps::MOVING_FACE_SIZE);
     char middleStart[8], farStart[8], extraStart[8], middleFaceSize[16], farFaceSize[16];
     sprintf_s(middleStart, "%d", shadowmaps::SIZE_STARTS[1]);
     sprintf_s(farStart, "%d", shadowmaps::SIZE_STARTS[2]);
@@ -1377,7 +1327,7 @@ static ComPtr<ID3DBlob> CompileShader(const ShaderEntry &shader)
     sprintf_s(culledLamps, "%d", MAX_CULLED_LAMPS);
     static_assert(shadowmaps::SIZE_COUNT == 4);
     static_assert(shadowmaps::FACE_SIZES[2] == shadowmaps::FACE_SIZES[3]);
-    const D3D_SHADER_MACRO macros[] = { { "MAX_LIGHTS", lightCount }, { "MOVING_FACE_SIZE", movingFaceSize },
+    const D3D_SHADER_MACRO macros[] = { { "MAX_LIGHTS", lightCount },
         { "MIDDLE_START", middleStart }, { "FAR_START", farStart }, { "EXTRA_START", extraStart }, { "MIDDLE_FACE_SIZE", middleFaceSize },
         { "FAR_FACE_SIZE", farFaceSize }, { "LIGHT_REACH", lightReach }, { "MAX_CULLED_LAMPS", culledLamps },
         { nullptr, nullptr } };
@@ -1420,6 +1370,7 @@ static void OnInitDevice(device *)
         return;
 
     CompiledShaders = std::async(std::launch::async, [] {
+        lightbuffer::CompileSceneAA();
         std::vector<ComPtr<ID3DBlob>> compiled;
         for (const ShaderEntry &shader : ListShaders())
             compiled.push_back(CompileShader(shader));
@@ -2570,12 +2521,12 @@ static void OnPresent(command_queue *queue, swapchain *chain, const rect *, cons
     shadowmaps::EndCpuFrame();
     if (capture::State == capture::Phase::Capturing)
         WriteState();
-    BeginMaterialFrame();
     if(!tq_world::Work.Tracking())return;
     const resource_desc screen = queue->get_device()->get_resource_desc(chain->get_current_back_buffer());
     shadowmaps::ScreenWidth = screen.texture.width;
     shadowmaps::ScreenHeight = screen.texture.height;
     if(!tq_world::Work.Point())return;
+    BeginMaterialFrame();
     FrameLamps.clear();
     KeptDraws.clear();
     RememberedFrame = 0;
@@ -3464,6 +3415,7 @@ static void DrawDebugSettings()
         particle_emission::Measured,particle_emission::Active,particle_emission::Pending);
     ImGui::Text("Particle rejects: state %u, bounds/color %u, IO/cap %u",particle_emission::RejectedState,
         particle_emission::RejectedBounds,particle_emission::RejectedIO);
+    shadowmaps::GpuStatsVisible.store(true, std::memory_order_relaxed);
     ImGui::Text("GPU time:");
     ImGui::Text("  ambient occlusion %.2f ms", lightbuffer::OcclusionTimer.Milliseconds);
     ImGui::Text("  sun shadow passes %.2f ms", lightbuffer::SunTimer.Milliseconds);
@@ -3631,13 +3583,14 @@ static void LoadSettings()
 static tq_world::WorldSelection SelectedWorldFeatures()
 {
     return {Enabled.load(),lightbuffer::OcclusionEnabled.load(),lightbuffer::SunEnabled.load(),
-        lightbuffer::SurfaceSaturation.load() > 0};
+        lightbuffer::SurfaceSaturation.load() > 0, tq_aa::Requested.load() != tq_aa::Mode::None};
 }
 
 // Frame-boundary retirement, not per-frame work. Keep shader classifications:
 // already-created native shaders must still be recognised after re-enabling.
 static void SuspendPointScene()
 {
+    ResetMaterialNormals();
     projected_shadows::Reset();
     particle_emission::Reset(true);
     glow::Reset();shadowmaps::Reset();
@@ -3648,11 +3601,37 @@ static void SuspendPointScene()
     ReadOnlyDepthStates.clear();
 }
 
-static void CommitWorldWork(std::uint32_t mask)
+static void PausePointScene()
+{
+    // Keep static geometry, slot ownership and measured light sources. A
+    // moving shadow or projected draw from before the pause is never reused.
+    projected_shadows::Invalidate(); // keep the already-compiled shaders and allocated maps
+    for(auto &map:shadowmaps::particle_moving::Maps) map.valid=false;
+    std::fill(std::begin(shadowmaps::MovingMapUsed),std::end(shadowmaps::MovingMapUsed),false);
+    shadowmaps::MovingCasters.clear();shadowmaps::MovingWorlds.clear();
+    shadowmaps::DrawnMeshes.clear();shadowmaps::MovingThisFrame.clear();
+    FrameLamps.clear();KeptDraws.clear();UnsureMeshes.clear();CulledLamps.clear();RememberedFrame=0;
+    AddedMarkFrame=UINT64_MAX;
+}
+
+static void CommitWorldWork(std::uint32_t mask, bool keepPointHistory=false,
+    std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now())
 {
     const auto transition=tq_world::Work.Commit(mask);
-    if(transition.ResetScene())lightbuffer::SuspendScene();
-    if(transition.ResetPoint())SuspendPointScene();
+    if(transition.ResetScene())lightbuffer::SuspendScene(keepPointHistory);
+    if(transition.ResetPoint()) {
+        if(keepPointHistory) {
+            if(mask&tq_world::PointWork) particle_emission::HistoryClock.Resume(now);
+            else {
+                particle_emission::HistoryClock.Pause(now);
+                // An old GPU packet cannot become a fresh observation when the clock resumes.
+                if(particle_emission::Frame.busy || particle_emission::Frame.collecting)
+                    particle_emission::Frame.ledger.Reject();
+            }
+            PausePointScene();
+        }
+        else SuspendPointScene();
+    }
     if(transition.TrackingChanged()&&!mask)capture::ClearBindings();
 }
 

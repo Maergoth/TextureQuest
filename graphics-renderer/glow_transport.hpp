@@ -226,6 +226,9 @@ inline bool IndependentSources(const char *baseline, std::string &source)
     const auto end = source.find("        GlowLight light = Lights[j];", begin);
     if (begin == std::string::npos || end == std::string::npos) return false;
     source.replace(begin, end - begin, "    [loop] for (uint j = 0; j < (uint)Counts.x; ++j)\n    {\n");
+    // The compact shared loop saves registers on small lists. Specialize
+    // the four-tap search only in the same high-light-count path as the tile lists.
+    source.insert(0, "#define GLOW_SMALL_LIST 1\n");
     return Replace(source, "    float3 bounce, direct;\n    float total = FindTotal(world, normal, mask, bounce, direct, position.xy);",
             "    float3 bounce;\n    float total = FindTotal(world, normal, mask, bounce);")
         && Replace(source, "    output.Light = float4(bounce + direct, cameraDistance);", "    output.Light = float4(bounce, cameraDistance);");
@@ -320,9 +323,10 @@ inline void Unbind(ID3D11DeviceContext *context)
     context->PSSetConstantBuffers(2, 1, &buffer);
 }
 
-inline void Reset()
+inline void Reset(bool keepShaders = false)
 {
-    ReducedShader.Reset(); IndependentShader.Reset(); ListShader.Reset(); Parameters.Reset(); Indices.Reset(); Headers.Reset();
+    if (!keepShaders) { ReducedShader.Reset(); IndependentShader.Reset(); ListShader.Reset(); }
+    Parameters.Reset(); Indices.Reset(); Headers.Reset();
     IndexView.Reset(); HeaderView.Reset(); IndexTarget.Reset(); HeaderTarget.Reset();
     TilesX = TilesY = 0; CompileFailed = false; LastUsedLists = false;
 }

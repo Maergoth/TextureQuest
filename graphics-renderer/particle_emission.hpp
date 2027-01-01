@@ -25,6 +25,7 @@ struct Packet
     ComPtr<ID3D11Resource> scene,target;
     XMFLOAT3 camera{},offset{};XMFLOAT4X4 cameraMatrix{};
     std::chrono::steady_clock::time_point time{};
+    double observedSeconds=0;
     bool collecting=false,busy=false,writes=false,precapWrites=false;
 };
 static Packet Frame;
@@ -49,15 +50,16 @@ struct Selected {field::Key cell;uint64_t light=0;};
 static std::array<Selected,field::Lit> SelectedCells;
 static unsigned SelectedCount=0;
 static std::atomic<float> Strength=1.0f,Radius=particle_radius_settings::Default;
-static std::chrono::steady_clock::time_point FieldTime{};
+static tq_world::ObservationClock HistoryClock;
+static double FieldTime=0;
 static ComPtr<ID3D11Resource> FieldScene;
 static bool HasField=false;
 static particle_retention_policy::Cache Retained;
 static particle_source_policy::Groups Sources;
-static double Seconds(std::chrono::steady_clock::time_point time){return std::chrono::duration<double>(time.time_since_epoch()).count();}
+static double Seconds(std::chrono::steady_clock::time_point time){return HistoryClock.Seconds(time);}
 static double SecondsNow(){return Seconds(std::chrono::steady_clock::now());}
 static std::vector<field::Cell> VisibleCells(double now=SecondsNow())
-{return Retained.Merge(Cells,HasField&&!Cells.empty()?field::Visibility(now-Seconds(FieldTime)):0,Epoch,now);}
+{return Retained.Merge(Cells,HasField&&!Cells.empty()?field::Visibility(now-FieldTime):0,Epoch,now);}
 static unsigned Seen=0,Measured=0,Active=0,Pending=0,RejectedBounds=0,RejectedState=0,RejectedIO=0;
 static unsigned CompleteFrames=0,IncompleteFrames=0,OverflowFrames=0,SkippedFrames=0;
 static unsigned PrecapQualified=0,PrecapRejected=0,PrecapFailures=0,PrecapPublished=0;
@@ -195,7 +197,7 @@ static void RemoveLights()
 {for(auto &s:SelectedCells){if(s.light)shadowmaps::Lights.erase(s.light);s={};}SelectedCount=Active=0;}
 static void InvalidateScene()
 {
-    RemoveLights();Cells.clear();Retained.Clear();Sources.Clear();HasField=false;FieldScene.Reset();++Epoch;
+    RemoveLights();Cells.clear();Retained.Clear();Sources.Clear();HistoryClock={};HasField=false;FieldScene.Reset();++Epoch;
     shadowmaps::particle_moving::Request(false,Epoch);
     // Do not reuse or release the in-flight packet here. Its event fence and
     // epoch are retired nonblocking in ReadFrame, even across master-off.
@@ -365,7 +367,8 @@ static bool BeginFrame(ID3D11DeviceContext *native)
     ObservedFrame=now;
     if(Frame.busy){++SkippedFrames;return false;}
     if(!emission_policy::Samples.Take(now,emission_policy::Producer::Particle))return false;
-    Frame.ledger.Begin(now,Epoch);Frame.collecting=true;Frame.writes=Frame.precapWrites=false;Frame.time=std::chrono::steady_clock::now();Frame.scene=lightbuffer::LightBuffer;
+    Frame.ledger.Begin(now,Epoch);Frame.collecting=true;Frame.writes=Frame.precapWrites=false;Frame.time=std::chrono::steady_clock::now();
+    Frame.observedSeconds=Seconds(Frame.time);Frame.scene=lightbuffer::LightBuffer;
     Frame.target=lightbuffer::CurrentTarget;Frame.camera=shadowmaps::Camera;Frame.offset=shadowmaps::CurrentOffset;
     XMStoreFloat4x4(&Frame.cameraMatrix,lightbuffer::WorldToClip);
     (void)native;return true;
@@ -422,7 +425,7 @@ static void Seal(ID3D11DeviceContext *native)
     if(!Frame.ledger.complete||!Frame.ledger.triangles||!State)
     {
         if(!Frame.ledger.complete)++IncompleteFrames;
-        else if(!Frame.ledger.attempted){Cells.clear();HasField=true;FieldTime=std::chrono::steady_clock::now();FieldScene=Frame.scene;++CompleteFrames;}
+        else if(!Frame.ledger.attempted){Cells.clear();HasField=true;FieldTime=SecondsNow();FieldScene=Frame.scene;++CompleteFrames;}
         // No admitted source is not an empty scene: exclusions retain only the
         // existing short retirement window, never refresh stale source energy.
         // Even an incomplete frame may contain queued SO/atlas commands. Fence
@@ -538,13 +541,13 @@ static void ReadFrame(ID3D11DeviceContext *ctx)
             const auto publication=std::chrono::steady_clock::now();
             particle_source_policy::Prepared prepared;
             if(valid)valid=Sources.Prepare(std::move(candidate),Retained.Keys(Epoch,Seconds(publication)),Epoch,
-                Seconds(Frame.time),Seconds(publication),prepared);
+                Frame.observedSeconds,Seconds(publication),prepared);
             auto nextRetained=Retained;
-            if(valid)valid=nextRetained.Observe(prepared.cells,Epoch,Seconds(Frame.time),Seconds(publication),Frame.camera,prepared.superseded);
+            if(valid)valid=nextRetained.Observe(prepared.cells,Epoch,Frame.observedSeconds,Seconds(publication),Frame.camera,prepared.superseded);
             if(valid)valid=field::Publish(Cells,std::move(prepared.cells),Frame.ledger,Epoch,
                 std::chrono::duration<double>(std::chrono::steady_clock::now()-Frame.time).count());
             if(valid){Sources.Commit(std::move(prepared));Retained=std::move(nextRetained);
-                HasField=true;FieldTime=publication;FieldScene=Frame.scene;++CompleteFrames;}
+                HasField=true;FieldTime=Seconds(publication);FieldScene=Frame.scene;++CompleteFrames;}
             else {++IncompleteFrames;++RejectedBounds;}
             domain.published=valid;LastDomain=domain;
             Frame.busy=false;Frame.scene.Reset();Frame.target.Reset();
@@ -555,7 +558,7 @@ static void ReadFrame(ID3D11DeviceContext *ctx)
     if(HasField&&FieldScene.Get()!=lightbuffer::LightBuffer.Get())InvalidateScene();
 }
 static float Visibility()
-{const double now=SecondsNow();return float(std::max(Retained.Strongest(Epoch,now),HasField&&!Cells.empty()?double(field::Visibility(now-Seconds(FieldTime))):0));}
+{const double now=SecondsNow();return float(std::max(Retained.Strongest(Epoch,now),HasField&&!Cells.empty()?double(field::Visibility(now-FieldTime)):0));}
 static unsigned ReadyCount(){return glow::ParticlesActive()&&field::CleanStrength(Strength.load())>0
     ?std::min(unsigned(VisibleCells().size()),emission_policy::ClampParticleLimit(glow::ParticleLightLimit.load())):0;}
 static void UpdateLight(shadowmaps::Light &light,const field::Cell &cell,float gain,float radius)

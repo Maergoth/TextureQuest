@@ -97,12 +97,13 @@ class PublicGraphicsDefaults(unittest.TestCase):
     def test_fresh_public_defaults_and_conditional_restore(self):
         raw = b'; original\r\n[Foreign]\r\nKeep=1\r\n'
         after, lease = settings.prepare_dlss_config(raw, profile='graphics-world-aio-defaults')
-        self.assertTrue(lease['schema'].endswith('-v8'))
+        self.assertTrue(lease['schema'].endswith('-v9'))
         for key in ('FrameGeneration', 'ManagedSrEnabled', 'NeuralRendering',
                     'SmoothInterfaceText', 'SunLighting', 'CharacterShadows',
-                    'EmissiveLights', 'EmissiveParticles', 'EmissiveObjects'):
+                    'EmissiveLights', 'EmissiveParticles', 'EmissiveObjects', 'PointLightShadows',
+                    'SceneAA', 'AmbientOcclusion', 'AnisotropicFiltering', 'SmoothEmissiveLighting'):
             self.assertIn((key + '=0\r\n').encode(), after)
-        self.assertIn(b'AmbientOcclusion=1\r\n', after)
+        self.assertIn(b'SurfaceSaturation=0.0\r\n', after)
         self.assertNotIn(b'ReflexLowLatency', after)
         self.assertIn(b'ShadowedLights=64\r\n', after)
         self.assertIn(b'ParticleShadowLimit=16\r\n', after)
@@ -115,10 +116,54 @@ class PublicGraphicsDefaults(unittest.TestCase):
         self.assertIn(b'ParticleLightRadiusUnits=2\r\n', after)
         self.assertNotIn(b'ParticleLightRadius=', after)
         self.assertEqual(settings.restore_dlss_config(after, lease), (raw, ()))
-        edited = after.replace(b'PointLightShadows=1', b'PointLightShadows=0')
+        edited = after.replace(b'PointLightShadows=0', b'PointLightShadows=1')
         restored, conflicts = settings.restore_dlss_config(edited, lease)
-        self.assertIn(b'PointLightShadows=0', restored)
+        self.assertIn(b'PointLightShadows=1', restored)
         self.assertIn('EQ2Graphics.PointLightShadows', conflicts)
+
+    def test_legacy_low_migrates_all_three_switches_and_can_be_restored_exactly(self):
+        import texturequest_quality as quality
+        fixture = json.loads((Path(__file__).parent / 'fixtures/graphics-defaults-v8-lease.json').read_text())
+        raw, old = bytes.fromhex(fixture['raw_hex']), bytes.fromhex(fixture['after_hex'])
+        self.assertEqual(settings.restore_dlss_config(old, fixture['journal']), (raw, ()))
+        old = old.replace(b'PointLightShadows=1', b'pointlightshadows = 1 ; preserve')
+        self.assertEqual(quality.detect(old), 'Low')
+        after, lease = settings.prepare_dlss_config(old, profile='graphics-world-aio-defaults')
+        self.assertIn(b'pointlightshadows = 0 ; preserve', after)
+        self.assertIn(b'AnisotropicFiltering=0', after)
+        self.assertIn(b'AmbientOcclusion=0', after)
+        self.assertIn(b'SceneAA=0', after)
+        self.assertEqual(quality.detect(after), 'Low')
+        self.assertEqual(settings.restore_dlss_config(after, lease), (old, ()))
+        repeated, again = settings.prepare_dlss_config(after, profile='graphics-world-aio-defaults')
+        self.assertEqual(repeated, after)
+        self.assertEqual(again['changes'], [])
+        # A partial or forged migration must never be usable as authority to
+        # restore an arbitrary previous value on uninstall.
+        for change_kind in ('partial', 'forged'):
+            changed = copy.deepcopy(lease['changes'])
+            if change_kind == 'partial':
+                changed = [row for row in changed if row['key'] != 'AmbientOcclusion']
+            else:
+                item = next(row for row in changed if row['key'] == 'AmbientOcclusion')
+                item['before'] = 'AmbientOcclusion=7\r\n'
+            fake = settings._seal(dict({k:v for k,v in lease.items() if k != 'record_sha256'}, changes=changed))
+            with self.assertRaises(ValueError):
+                settings.restore_dlss_config(after, fake)
+
+    def test_legacy_custom_controls_are_never_migrated_as_stock_low(self):
+        fixture = json.loads((Path(__file__).parent / 'fixtures/graphics-defaults-v8-lease.json').read_text())
+        old = bytes.fromhex(fixture['after_hex'])
+        for before, custom in ((b'CharacterShadows=0', b'CharacterShadows=1'),
+                               (b'SmoothInterfaceText=0', b'SmoothInterfaceText=1'),
+                               (b'SurfaceSaturation=0.0', b'SurfaceSaturation=15.25'),
+                               (b'ParticleLightLimit=16', b'ParticleLightLimit=35'),
+                               (b'Anisotropy=16', b'Anisotropy=16\r\nSceneAA=0')):
+            modified = old.replace(before, custom)
+            self.assertNotEqual(modified, old)
+            refreshed, lease = settings.prepare_dlss_config(modified, profile='graphics-world-aio-defaults')
+            self.assertEqual(refreshed, modified)
+            self.assertEqual(lease['changes'], [])
 
     def test_saved_choices_are_not_reset_by_new_defaults(self):
         raw = (b'[EQ2Graphics]\r\nPointLightShadows=1\r\nEmissiveLights=1\r\n'

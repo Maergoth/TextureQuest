@@ -6,7 +6,7 @@
 // it was drawn with, and the nearest lights get a depth cube map drawn from those objects. A map stays in its slot until
 // the slot is needed for a nearer light, and is redrawn only when its light is new to the slot or has new objects.
 // The nearest lights get full-size maps and further ones smaller maps, each size in its own cube map array.
-// Meshes seen moving, such as characters, go into a second, smaller cube map per light that is redrawn every frame, for
+// Meshes seen moving, such as characters, go into a second cube map per light that is redrawn every frame, for
 // the lights with full-size maps only.
 #pragma once
 #include <reshade.hpp>
@@ -26,6 +26,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <string>
 #include "lamp_holder_policy.hpp"
 #include "emission_policy.hpp"
 #include "sun_softness_settings.hpp"
@@ -46,8 +47,111 @@ static_assert((SIZE_STARTS[1]-SIZE_STARTS[0])*6 <= D3D11_REQ_TEXTURE2D_ARRAY_AXI
 static_assert((SIZE_STARTS[2]-SIZE_STARTS[1])*6 <= D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION);
 static_assert((SIZE_STARTS[3]-SIZE_STARTS[2])*6 <= D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION);
 static_assert((MAX_LIGHTS-SIZE_STARTS[3])*6 <= D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION);
-constexpr UINT MOVING_FACE_SIZE = 512;
+constexpr UINT PREFERRED_MOVING_FACE_SIZE = 1024;
+constexpr UINT HIGH_MOVING_FACE_SIZE = 768;
+constexpr UINT FALLBACK_MOVING_FACE_SIZE = 512;
+// Derive the pool from the existing shadowed-lights budget, including custom
+// settings. No per-frame resizing when the visible light count fluctuates.
+constexpr int MEDIUM_SLOTS = 128;
+constexpr int BASE_SLOTS = SIZE_STARTS[3];
+constexpr int FAR_POOL = 2, EXTRA_POOL = 3;
+static_assert(SIZE_STARTS[FAR_POOL] < MEDIUM_SLOTS && MEDIUM_SLOTS < BASE_SLOTS);
+constexpr UINT MovingSizeForLimit(int limit)
+{
+    return limit <= MEDIUM_SLOTS ? FALLBACK_MOVING_FACE_SIZE
+        : limit <= BASE_SLOTS ? HIGH_MOVING_FACE_SIZE : PREFERRED_MOVING_FACE_SIZE;
+}
+static UINT RequestedMovingSize = 0;
+static int BaseCapacity = BASE_SLOTS;
+static bool ExtraAllocationFailed = false;
+// Resolved once on the render thread during allocation. Shader compilation never reads mutable device state.
+static UINT MOVING_FACE_SIZE = PREFERRED_MOVING_FACE_SIZE;
 constexpr UINT MAX_MOVING = 256;
+
+constexpr const char *LAMP_FILTER = R"(
+// Opposite pairs prevent the centre of the shadow from drifting as its width changes.
+static const float2 POISSON[16] = {
+    float2(.25000,0), float2(-.25000,0), float2(-.31929,.29250), float2(.31929,-.29250),
+    float2(.04887,-.55688), float2(-.04887,.55688), float2(.40246,.52493), float2(-.40246,-.52493),
+    float2(-.73855,-.13064), float2(.73855,.13064), float2(.69960,-.44504), float2(-.69960,.44504),
+    float2(-.23400,.87043), float2(.23400,-.87043), float2(-.44627,-.85928), float2(.44627,.85928)
+};
+static const float2 LAMP_QUAD[4] = {
+    float2(-.5,-.5),float2(.5,.5),float2(-.5,.5),float2(.5,-.5)
+};
+static const float2 LAMP_SEARCH[9] = {
+    float2(0,0),float2(.21,.14),float2(-.21,-.14),float2(-.23,.45),float2(.23,-.45),
+    float2(.56,.46),float2(-.56,-.46),float2(.70,-.60),float2(-.70,.60)
+};
+// The same projected kernel for native lamps, the added-light pass and glow.
+// The tangent frame depends only on the ray from the light, never on screen coordinates.
+// The exceptional direction points straight up, away from receivers below a lamp.
+void LampFrame(float3 direction, out float3 tangent, out float3 bitangent)
+{
+    float2 xz = direction.xz;
+    float2 t = xz * ((1 + direction.y) / max(dot(xz, xz), 1e-12));
+    tangent = float3(1 - xz.x * t.x, direction.x, -xz.x * t.y);
+    bitangent = float3(-xz.y * t.x, direction.z, 1 - xz.y * t.y);
+}
+
+// Local texel position in the cube face selected by D3D. A gathered footprint crosses
+// face boundaries through the cube sampler. D3D returns BL, BR, TR, TL.
+float4 LampWeights(float3 ray, float size)
+{
+    float3 a = abs(ray);
+    float2 uv;
+    if (a.x >= max(a.y,a.z)) uv = float2(ray.x > 0 ? -ray.z : ray.z, -ray.y) / a.x;
+    else if (a.y >= a.z) uv = float2(ray.x, ray.y > 0 ? ray.z : -ray.z) / a.y;
+    else uv = float2(ray.z > 0 ? ray.x : -ray.x, -ray.y) / a.z;
+    float2 f = frac((uv * .5 + .5) * size - .5);
+    return float4(1 - f.x, f.x, f.x, 1 - f.x) * float4(f.y, f.y, 1 - f.y, 1 - f.y);
+}
+
+float LampPCSS(TextureCubeArray<float> maps, SamplerState pointSampler, SamplerComparisonState compare,
+    float3 direction, float3 tangent, float3 bitangent, float layer, float reference,
+    float along, float nearPlane, float farPlane, float spread, bool legacy, bool full)
+{
+    float result = 1;
+    if (spread <= 0)
+        result = maps.SampleCmpLevelZero(compare, float4(direction,layer), reference);
+    else
+    {
+        float searchRadius = legacy ? min(spread * 2 / along, .2) : min(spread * 20, 1) / along;
+        uint width, height, cubes;
+        maps.GetDimensions(width,height,cubes);
+        float weight = 0, sum = 0;
+        // Interpolate the blocker mask and its depth separately. Interpolating raw depths
+        // first would invent distant blockers at silhouettes. Include a central tap for wires.
+        int taps = full ? 9 : 4;
+        [loop] for (int i=0;i<taps;++i)
+        {
+            float2 offset = (full ? LAMP_SEARCH[i] : LAMP_QUAD[i & 3]) * searchRadius;
+            float3 ray = direction + tangent * offset.x + bitangent * offset.y;
+            float4 z = maps.GatherRed(pointSampler, float4(ray, layer));
+            float4 w = (z < reference) * LampWeights(ray, width);
+            float4 distances = nearPlane * farPlane / max(farPlane - z * (farPlane - nearPlane), 1e-6);
+            sum += dot(w, distances);
+            weight += dot(w, 1);
+        }
+        if (weight > 0)
+        {
+            float blocker = max(sum / weight, nearPlane);
+            float radius = legacy ? clamp(spread * (along - blocker) / (blocker * along), .0015, .15)
+                : max(min(spread * (along - blocker), 1) / along, .0015);
+            float lit = 0;
+            int count = full ? 16 : 4;
+            [loop] for (int j=0;j<count;++j)
+            {
+                float2 offset = (full ? POISSON[j] : LAMP_QUAD[j & 3]) * radius;
+                float3 ray = direction + tangent * offset.x + bitangent * offset.y;
+                lit += maps.SampleCmpLevelZero(compare, float4(ray, layer), reference);
+            }
+            result = lerp(1, lit / count, saturate(weight));
+        }
+    }
+    return result;
+}
+)";
 // the moving maps' faces, six for each of the nearest size's slots
 constexpr UINT MOVING_SLICES = SIZE_STARTS[1] * 6;
 constexpr UINT MAX_RECORDS = 4096;
@@ -242,6 +346,9 @@ struct Caster
     // another frame, or before the object's buffers were last rewritten, is ignored
     bool BoundsRequested = false;
     uint64_t BoundsAskedFrame = 0;
+    // A rotating rigid mesh can change pose faster than the GPU readback.
+    // Read these vertices in model space and apply the latest pose on completion.
+    bool ModelSpaceRead = false;
     // set when the object's buffers were rewritten after its bounds were asked for; they are asked for again once the
     // writes settle, and the old bounds are used until then
     bool BoundsStale = false;
@@ -294,6 +401,7 @@ struct Light
     int Slot = -1;
     uint64_t BuiltFrame = 0;
     uint64_t BuiltVersion = 0;
+    uint64_t WaitingSince = 0;
     // a light the add-on draws for a glowing surface, rather than one the game draws
     bool Glow = false;
     // Independent native particle source; kept in spare glow-shadow constants.
@@ -362,7 +470,7 @@ struct MovingCaster
 struct LightTable
 {
     XMFLOAT4 Lights[MAX_LIGHTS];
-    // x the maps' near plane, z the shadow strength, w 1 while shadow colours are shown
+    // x the maps' near plane, y the moving face size, z the shadow strength, w 1 while shadow colours are shown
     XMFLOAT4 Params;
     XMFLOAT4 Softness;
     // x is 1 when the light's moving-object map has anything in it
@@ -691,10 +799,21 @@ struct GpuTimer
 // the GPU time of drawing the lamp shadow maps, static and moving, and the window maps
 static GpuTimer MapTimer;
 static int TimerFrame;
+// Keep a background sample for capture reports. Use an odd period so all four query slots and
+// alternating workloads get sampled. The debug panel and performance recordings get every frame.
+static std::atomic<bool> GpuStatsVisible = false;
+static unsigned GpuSamplePhase = 0;
+static bool MeasureGpu = true;
+
+static void NextGpuSample(bool diagnostics)
+{
+    GpuSamplePhase = (GpuSamplePhase + 1) % 13;
+    MeasureGpu = GpuStatsVisible.exchange(false, std::memory_order_relaxed) || diagnostics || !GpuSamplePhase;
+}
 
 static void StartTimer(ID3D11DeviceContext *ctx, GpuTimer &timer)
 {
-    if (timer.Started)
+    if (!MeasureGpu || timer.Started || timer.Pending[TimerFrame])
         return;
 
     if (!timer.Disjoint[TimerFrame])
@@ -737,17 +856,20 @@ static void FinishTimer(ID3D11DeviceContext *ctx, GpuTimer &timer)
 
     D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint;
     UINT64 begin = 0, end = 0;
-    if (ctx->GetData(timer.Disjoint[oldest].Get(), &disjoint, sizeof(disjoint), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK
-        || ctx->GetData(timer.Begin[oldest].Get(), &begin, sizeof(begin), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK
-        || ctx->GetData(timer.End[oldest].Get(), &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+    HRESULT result = ctx->GetData(timer.Disjoint[oldest].Get(), &disjoint, sizeof(disjoint), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    if (result == S_OK)
+        result = ctx->GetData(timer.Begin[oldest].Get(), &begin, sizeof(begin), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    if (result == S_OK)
+        result = ctx->GetData(timer.End[oldest].Get(), &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    if (result == S_FALSE)
         return;
 
     timer.Pending[oldest] = false;
-    if (disjoint.Disjoint || end < begin)
+    if (FAILED(result) || disjoint.Disjoint || !disjoint.Frequency || end < begin)
         return;
 
     const float milliseconds = static_cast<float>(end - begin) * 1000.0f / static_cast<float>(disjoint.Frequency);
-    timer.Milliseconds += (milliseconds - timer.Milliseconds) * 0.05f;
+    timer.Milliseconds += (milliseconds - timer.Milliseconds) * (timer.Milliseconds > 0 ? 0.05f : 1.0f);
 }
 
 static uint64_t HashValue(uint64_t hash, uint64_t value)
@@ -810,6 +932,7 @@ static int GetSizeIndex(int slot)
 
 static int GetSizeEnd(int index)
 {
+    if (index == FAR_POOL) return BaseCapacity;
     return index + 1 < SIZE_COUNT ? SIZE_STARTS[index + 1] : MAX_LIGHTS;
 }
 
@@ -839,12 +962,56 @@ static bool CreateCubeArray(ID3D11Device *dev, UINT size, UINT count, ComPtr<ID3
     return SUCCEEDED(dev->CreateShaderResourceView(texture.Get(), &viewDesc, &view));
 }
 
-// Extra 256 maps cost 384 MiB at D32/256px; lower limits pay no texture cost.
-static bool EnsureExtraCubeArray(ID3D11Device *dev)
+// Resize only on a budget transition. Keep a complete old array until every
+// new view exists. The lower far slots keep their maps and lamp histories.
+static bool ResizeStaticPool(ID3D11Device *dev, ID3D11DeviceContext *ctx, int index, int end)
 {
-    constexpr int extra = SIZE_COUNT - 1;
-    return CubeViews[extra] || CreateCubeArray(dev, FACE_SIZES[extra], MAX_LIGHTS - SIZE_STARTS[extra],
-        CubeTextures[extra], &FaceViews[SIZE_STARTS[extra] * 6], CubeViews[extra]);
+    const int first = SIZE_STARTS[index];
+    const int count = end - first;
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11ShaderResourceView> view;
+    std::vector<ComPtr<ID3D11DepthStencilView>> faces(count * 6);
+    if (count && !CreateCubeArray(dev, FACE_SIZES[index], count, texture, faces.data(), view))
+        return false;
+
+    const int oldEnd = CubeTextures[index] ? GetSizeEnd(index) : first;
+    for (int slot = first; slot < std::min(oldEnd, end); ++slot)
+    {
+        if (!SlotLights[slot]) continue;
+        const auto owner = Lights.find(SlotLights[slot]);
+        if (owner == Lights.end() || !owner->second.BuiltFrame) continue;
+        for (UINT face = 0; face < 6; ++face)
+        {
+            const UINT slice = (slot - first) * 6 + face;
+            ctx->CopySubresourceRegion(texture.Get(), slice, 0, 0, 0, CubeTextures[index].Get(), slice, nullptr);
+        }
+    }
+    for (int slot = end; slot < oldEnd; ++slot)
+    {
+        const auto owner = Lights.find(SlotLights[slot]);
+        if (owner != Lights.end() && owner->second.Slot == slot)
+        {
+            owner->second.Slot = -1;
+            owner->second.BuiltFrame = 0;
+            owner->second.SlotChanged = false;
+        }
+        SlotLights[slot] = 0;
+        SlotActive[slot] = false;
+    }
+    for (int i = first * 6; i < end * 6; ++i) FaceViews[i] = std::move(faces[i - first * 6]);
+    for (int i = end * 6; i < oldEnd * 6; ++i) FaceViews[i].Reset();
+    CubeTextures[index] = std::move(texture);
+    CubeViews[index] = std::move(view);
+    if (index == FAR_POOL) BaseCapacity = end;
+    return true;
+}
+
+// Additional maps stay lazy. On memory pressure the current pools remain
+// usable. Do not keep retrying a failed expansion on every frame.
+static int SupportedLightCount(int requested)
+{
+    const int capacity = BaseCapacity < BASE_SLOTS || ExtraAllocationFailed ? BaseCapacity : MAX_LIGHTS;
+    return std::clamp(requested, 1, capacity);
 }
 
 static void ResetInstancedObjects()
@@ -896,9 +1063,36 @@ static bool CreateInstancedObjects(ID3D11Device *dev)
         && CreateVertexShader(dev, INSTANCED_CASTER_SHADER, InstancedCasterShader);
 }
 
+static bool CreateMovingArray(ID3D11Device *dev, UINT size)
+{
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11ShaderResourceView> view;
+    ComPtr<ID3D11DepthStencilView> faces[MOVING_SLICES];
+    if (!CreateCubeArray(dev, size, SIZE_STARTS[1], texture, faces, view))
+        return false;
+    ComPtr<ID3D11DepthStencilView> layered;
+    if (MovingArrayView)
+    {
+        D3D11_DEPTH_STENCIL_VIEW_DESC desc{};
+        MovingArrayView->GetDesc(&desc);
+        if (FAILED(dev->CreateDepthStencilView(texture.Get(), &desc, &layered))) return false;
+    }
+    MovingArrayView = std::move(layered);
+    MovingTexture = std::move(texture);
+    MovingView = std::move(view);
+    for (UINT i=0; i<MOVING_SLICES; ++i)
+        MovingFaceViews[i] = std::move(faces[i]);
+    MOVING_FACE_SIZE = size;
+    std::fill(std::begin(MovingMapUsed), std::end(MovingMapUsed), false);
+    return true;
+}
+
 static bool CreateMovingObjects(ID3D11Device *dev)
 {
-    if (!CreateCubeArray(dev, MOVING_FACE_SIZE, SIZE_STARTS[1], MovingTexture, MovingFaceViews, MovingView))
+    // One 96-slice D32 array. Release a partial allocation before attempting the smaller size.
+    // Never publish a mixture of two allocations or retain a failed 384 MiB resource.
+    if (!CreateMovingArray(dev, RequestedMovingSize) &&
+        (RequestedMovingSize == FALLBACK_MOVING_FACE_SIZE || !CreateMovingArray(dev, FALLBACK_MOVING_FACE_SIZE)))
         return false;
 
     D3D11_BUFFER_DESC worldDesc = { MAX_MOVING * 48, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0,
@@ -926,6 +1120,8 @@ static bool CreateObjects(ID3D11Device *dev)
     if (FAILED(dev->QueryInterface(IID_PPV_ARGS(&dev1))))
         return false;
 
+    RequestedMovingSize = MovingSizeForLimit(LightLimit.load());
+    BaseCapacity = RequestedMovingSize == FALLBACK_MOVING_FACE_SIZE ? MEDIUM_SLOTS : BASE_SLOTS;
     // Preserve the original allocation until a selected light needs the extra tier.
     for (int index = 0; index < SIZE_COUNT - 1; ++index)
         if (!CreateCubeArray(dev, FACE_SIZES[index], GetSizeEnd(index) - SIZE_STARTS[index], CubeTextures[index],
@@ -992,6 +1188,22 @@ static bool CreateObjects(ID3D11Device *dev)
         &DrawState));
 }
 
+static void UpdateShadowBudget(ID3D11Device *dev, ID3D11DeviceContext *ctx, int limit)
+{
+    const UINT size = MovingSizeForLimit(limit);
+    if (size == RequestedMovingSize) return;
+    RequestedMovingSize = size;
+    ExtraAllocationFailed = false;
+    if (limit <= BASE_SLOTS && CubeViews[EXTRA_POOL])
+        ResizeStaticPool(dev, ctx, EXTRA_POOL, BASE_SLOTS);
+    // Releasing the larger moving pool first on a downgrade reduces peak usage.
+    if (MOVING_FACE_SIZE != size && !CreateMovingArray(dev, size))
+        reshade::log::message(reshade::log::level::warning, "Keeping previous moving shadow resolution after allocation failure.");
+    const int capacity = limit <= MEDIUM_SLOTS ? MEDIUM_SLOTS : BASE_SLOTS;
+    if (capacity != BaseCapacity && !ResizeStaticPool(dev, ctx, FAR_POOL, capacity))
+        reshade::log::message(reshade::log::level::warning, "Keeping previous static shadow capacity after allocation failure.");
+}
+
 static void StartOver();
 
 static void Reset()
@@ -1030,6 +1242,10 @@ static void Reset()
     DrawState.Reset();
     ScissorStates.clear();
     MovingTexture.Reset();
+    MOVING_FACE_SIZE = PREFERRED_MOVING_FACE_SIZE;
+    RequestedMovingSize = 0;
+    BaseCapacity = BASE_SLOTS;
+    ExtraAllocationFailed = false;
     for (auto &view : MovingFaceViews)
         view.Reset();
     MovingView.Reset();
@@ -1133,52 +1349,60 @@ static void UploadOffset(ID3D11DeviceContext *ctx)
 // reads the camera's world position from the frame's first draw into a screen-sized depth buffer that holds it. Most of
 // the game's vertex constants keep it in row c16, with row c19 set to 10 100 1000 10000. Draws into smaller targets
 // can hold the previous frame's camera, or the mirrored camera of water reflections.
-static void ReadCamera(ID3D11DeviceContext *ctx)
+static bool ReadCameraPosition(ID3D11DeviceContext *ctx, XMFLOAT3 &eye)
 {
     constexpr UINT CAMERA_ROW = 16;
     constexpr UINT MARKER_ROW = 19;
     ComPtr<ID3D11DeviceContext1> ctx1;
-    if (CameraFound || !CameraOffsetBuffer || !ScreenWidth || FAILED(ctx->QueryInterface(IID_PPV_ARGS(&ctx1))))
-        return;
+    if (!ScreenWidth || FAILED(ctx->QueryInterface(IID_PPV_ARGS(&ctx1))))
+        return false;
 
     ComPtr<ID3D11DepthStencilView> depthView;
     ctx->OMGetRenderTargets(0, nullptr, &depthView);
     if (!depthView)
-        return;
+        return false;
     ComPtr<ID3D11Resource> depthResource;
     depthView->GetResource(&depthResource);
     ComPtr<ID3D11Texture2D> depthTexture;
     if (FAILED(depthResource.As(&depthTexture)))
-        return;
+        return false;
     D3D11_TEXTURE2D_DESC depthDesc;
     depthTexture->GetDesc(&depthDesc);
     if (depthDesc.Width != ScreenWidth || depthDesc.Height != ScreenHeight)
-        return;
+        return false;
 
     ComPtr<ID3D11Buffer> constants;
     UINT firstConstant = 0, constantCount = 0;
     ctx1->VSGetConstantBuffers1(0, 1, &constants, &firstConstant, &constantCount);
     if (!constants)
-        return;
+        return false;
 
     D3D11_BUFFER_DESC desc;
     constants->GetDesc(&desc);
     const UINT start = firstConstant * 16;
     if (desc.Usage != D3D11_USAGE_DYNAMIC || (constantCount && constantCount <= MARKER_ROW)
         || start + (MARKER_ROW + 1) * 16 > desc.ByteWidth)
-        return;
+        return false;
 
     D3D11_MAPPED_SUBRESOURCE mapped;
     if (FAILED(ctx->Map(constants.Get(), 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped)))
-        return;
+        return false;
     const auto *rows = reinterpret_cast<const XMFLOAT4 *>(static_cast<const uint8_t *>(mapped.pData) + start);
     const XMFLOAT4 camera = rows[CAMERA_ROW];
     const XMFLOAT4 marker = rows[MARKER_ROW];
     ctx->Unmap(constants.Get(), 0);
     if (marker.x != 10 || marker.y != 100 || marker.z != 1000 || marker.w != 10000 || std::abs(camera.w - 0.0001f) > 1e-6f)
-        return;
+        return false;
 
-    Camera = { camera.x, camera.y, camera.z };
+    eye = { camera.x, camera.y, camera.z };
+    return true;
+}
+
+static void ReadCamera(ID3D11DeviceContext *ctx)
+{
+    if (CameraFound || !CameraOffsetBuffer || !ReadCameraPosition(ctx, Camera))
+        return;
+    const auto &camera = Camera;
     CurrentOffset = { -camera.x, -camera.y, -camera.z };
     OffsetKnown = true;
     CameraFound = true;
@@ -1791,6 +2015,19 @@ static bool ParticleCasterTransformChanged(Caster &caster)
     return changed;
 }
 
+static void InvalidateCasterPose(Caster &caster)
+{
+    caster.ParticleBoundsInvalid = true;
+    // Cancel an older world-space request once. A model-space read can
+    // survive further pose changes, but buffer writes still cancel it.
+    if (!caster.ModelSpaceRead || !caster.BoundsAskedFrame)
+    {
+        caster.ModelSpaceRead = true;
+        caster.BoundsStale = true;
+        caster.BoundsAskedFrame = 0;
+    }
+}
+
 // gives a light every confirmed object within its shadow radius other than its emitter, and notes that radius
 static void GatherCasters(Light &light)
 {
@@ -1981,7 +2218,7 @@ static bool IsWrittenWithin(const Geometry &mesh, uint64_t frames)
 
 static void OnMapBuffer(device *, resource buffer, uint64_t, uint64_t, map_access access, void **)
 {
-    if (!tq_world::Work.Point())return;
+    if (!tq_world::Work.Point() && !tq_world::Comparison.Active())return;
     const shadowmaps::CpuScope scope(shadowmaps::BindCpu);
     if (access == map_access::write_only || access == map_access::write_discard)
         NoteBufferWrite(buffer.handle);
@@ -1989,7 +2226,7 @@ static void OnMapBuffer(device *, resource buffer, uint64_t, uint64_t, map_acces
 
 static bool OnUpdateBuffer(device *, const void *, resource buffer, uint64_t, uint64_t)
 {
-    if(!tq_world::Work.Point())return false;
+    if(!tq_world::Work.Point() && !tq_world::Comparison.Active())return false;
     const shadowmaps::CpuScope scope(shadowmaps::BindCpu);
     NoteBufferWrite(buffer.handle);
     return false;
@@ -2112,6 +2349,9 @@ static void FindMovingMeshes(const Frame &frame, const XMFLOAT4 *records, const 
         if (MovingMeshes.contains(meshKey) && ++StillSightings[meshKey] >= STILL_SIGHTINGS)
         {
             MovingMeshes.erase(meshKey);
+            // The static cache now owns this mesh, including any exclusions
+            // for a lamp's own housing. Retire its last moving pose as well.
+            HeldMeshes.erase(meshKey);
             StillSightings.erase(meshKey);
         }
     }
@@ -2189,6 +2429,10 @@ static void WriteState()
     WriteVector(file, CurrentFrame.Camera);
     fprintf(file, " (%d), next light key %llu, create failed %d\n", CurrentFrame.CameraKnown ? 1 : 0,
         static_cast<unsigned long long>(NextLightKey), CreateFailed ? 1 : 0);
+    fprintf(file, "static lamp base capacity %d, extra allocated %d, requested moving size %u\n",
+        BaseCapacity, CubeViews[EXTRA_POOL] ? 1 : 0, RequestedMovingSize);
+    fprintf(file, "moving lamp array %u x %u x %u, allocated %d\n",
+        MOVING_FACE_SIZE, MOVING_FACE_SIZE, MOVING_SLICES, MovingTexture ? 1 : 0);
     fprintf(file, "last second: %d frames, %d maps drawn, %d objects added, %d extra draws, %d moving draws (%d faces), "
         "%d lamp shader draws, %d static caster draws, %d lamp draws with no reach; moving maps instanced %d\n",
         FramesLastSecond, MapsDrawnLastSecond, CastersAddedLastSecond, ExtraDrawsLastSecond, MovingDrawsLastSecond,
@@ -2442,11 +2686,7 @@ static void ReadFrame(Frame &frame)
         caster.World[11] = position.z;
         if (particleLightsPresent && ParticleCasterTransformChanged(caster))
         {
-            caster.ParticleBoundsInvalid = true;
-            caster.BoundsStale = true;
-            // Reject any read taken before this transform; enqueueing a new
-            // read clears BoundsStale but not ParticleBoundsInvalid.
-            caster.BoundsAskedFrame = 0;
+            InvalidateCasterPose(caster);
             ParticleCasterChanged(casterKey, caster);
         }
         else if (!particleLightsPresent)
@@ -2735,7 +2975,7 @@ static void FoldStackedLights()
 
 // gives the nearest lights a cube map slot. A slot keeps its map until a nearer light needs it, and then goes to the
 // light that was selected longest ago.
-static std::vector<uint64_t> AssignSlots()
+static std::vector<uint64_t> AssignSlots(ID3D11Device *dev, ID3D11DeviceContext *ctx, int limit)
 {
     // glow lights rank as if this many times further away, so lamps keep the larger maps
     constexpr float GLOW_RANK_FACTOR = 4;
@@ -2756,7 +2996,13 @@ static std::vector<uint64_t> AssignSlots()
         nearby.emplace_back(light.GlowHeld, (dx * dx + dy * dy + dz * dz) * factor, key);
     }
     std::sort(nearby.begin(), nearby.end());
-    nearby.resize(std::min<size_t>(nearby.size(), std::clamp(LightLimit.load(), 1, MAX_LIGHTS)));
+    if (SupportedLightCount(limit) > BASE_SLOTS && nearby.size() > BASE_SLOTS && !CubeViews[EXTRA_POOL]
+        && !ResizeStaticPool(dev, ctx, EXTRA_POOL, MAX_LIGHTS))
+    {
+        ExtraAllocationFailed = true;
+        reshade::log::message(reshade::log::level::warning, "Extra shadow array unavailable. Limiting this tier to the existing slots.");
+    }
+    nearby.resize(std::min<size_t>(nearby.size(), SupportedLightCount(limit)));
 
     // a light moves up a size only when it is this much nearer than the light it takes the slot from, so two lights
     // at about the same distance do not swap sizes every frame
@@ -2769,6 +3015,7 @@ static std::vector<uint64_t> AssignSlots()
     {
         const auto &[held, distance, key] = nearby[rank];
         Light &light = Lights[key];
+        if (light.LastSelected + 1 != FrameNumber) light.WaitingSince = 0;
         light.LastSelected = FrameNumber;
         selected.push_back(key);
         const int wanted = GetSizeIndex(static_cast<int>(rank));
@@ -3042,6 +3289,7 @@ static void DrawCubeMap(ID3D11DeviceContext1 *ctx, Light &light)
     ctx->SwapDeviceContextState(previous.Get(), nullptr);
     std::erase_if(light.CasterKeys, [](uint64_t key) { return !Casters.contains(key); });
     light.BuiltFrame = FrameNumber;
+    light.WaitingSince = 0;
     light.BuiltVersion = light.Version;
     light.RedrawNow = false;
     light.SlotChanged = false;
@@ -3127,6 +3375,14 @@ static void HoldMovingMeshes()
 
     for (auto held = HeldMeshes.begin(); held != HeldMeshes.end();)
     {
+        // Moving draws are collected before FindMovingMeshes runs. A final
+        // draw from the transition frame can recreate a just-retired entry.
+        // Never replay a static caster through the moving shadow maps.
+        if (!MovingMeshes.contains(held->first))
+        {
+            held = HeldMeshes.erase(held);
+            continue;
+        }
         HeldMesh &mesh = held->second;
         // drawn this frame, or drawn but lit by no lamp, which keeps it for when it is
         if (mesh.LastDrawn == FrameNumber || DrawnMeshes.contains(held->first))
@@ -3387,7 +3643,7 @@ static void DrawInstancedMoving(ID3D11DeviceContext1 *ctx, const std::vector<std
 
     ComPtr<ID3DDeviceContextState> previous;
     ctx->SwapDeviceContextState(DrawState.Get(), &previous);
-    const D3D11_VIEWPORT viewport = { 0, 0, MOVING_FACE_SIZE, MOVING_FACE_SIZE, 0, 1 };
+    const D3D11_VIEWPORT viewport = { 0, 0, float(MOVING_FACE_SIZE), float(MOVING_FACE_SIZE), 0, 1 };
     ctx->RSSetViewports(1, &viewport);
     ctx->RSSetState(CasterRasterizer.Get());
     ctx->OMSetDepthStencilState(CasterDepth.Get(), 0);
@@ -3492,7 +3748,7 @@ static void DrawMovingMaps(ID3D11DeviceContext1 *ctx)
             }
         if (nearby.empty())
         {
-            if (MovingMapUsed[slot])
+            if (!instanced && MovingMapUsed[slot])
                 for (int face = 0; face < 6; ++face)
                     ctx->ClearDepthStencilView(MovingFaceViews[slot * 6 + face].Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
             MovingMapUsed[slot] = false;
@@ -3506,7 +3762,6 @@ static void DrawMovingMaps(ID3D11DeviceContext1 *ctx)
             for (int face = 0; face < 6; ++face)
             {
                 const UINT slice = static_cast<UINT>(slot * 6 + face);
-                ctx->ClearDepthStencilView(MovingFaceViews[slice].Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
                 const XMMATRIX viewMatrix = XMMatrixLookToLH(eye, FACE_DIRECTIONS[face], FACE_UPS[face]);
                 XMStoreFloat4x4(&faceRows[slice], XMMatrixTranspose(XMMatrixMultiply(viewMatrix, projection)));
                 for (const auto &[caster, relative, extent] : nearby)
@@ -3521,7 +3776,7 @@ static void DrawMovingMaps(ID3D11DeviceContext1 *ctx)
         {
             ctx->SwapDeviceContextState(DrawState.Get(), &previous);
             swapped = true;
-            const D3D11_VIEWPORT viewport = { 0, 0, MOVING_FACE_SIZE, MOVING_FACE_SIZE, 0, 1 };
+            const D3D11_VIEWPORT viewport = { 0, 0, float(MOVING_FACE_SIZE), float(MOVING_FACE_SIZE), 0, 1 };
             ctx->RSSetViewports(1, &viewport);
             ctx->RSSetState(CasterRasterizer.Get());
             ctx->OMSetDepthStencilState(CasterDepth.Get(), 0);
@@ -3566,8 +3821,14 @@ static void DrawMovingMaps(ID3D11DeviceContext1 *ctx)
         particle_source_shadow::Clear(ctx);
         ctx->SwapDeviceContextState(previous.Get(), nullptr);
     }
-    if (instanced)
+    // Every active moving cube is rebuilt in this pass. Its layered view
+    // covers all 96 slices, so clear once rather than per light and face.
+    // Inactive slots are never sampled and need no standalone clear.
+    if (instanced && std::any_of(MovingMapUsed, MovingMapUsed + SIZE_STARTS[1], [](bool used) { return used; }))
+    {
+        ctx->ClearDepthStencilView(MovingArrayView.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
         DrawInstancedMoving(ctx, faces, faceRows);
+    }
     particle_moving::Draw(ctx,worldMeshes);
     if (DrawAdditionalMoving) DrawAdditionalMoving(ctx);
     MovingCasters.clear();
@@ -3592,17 +3853,37 @@ static void UploadLightTable(ID3D11DeviceContext *ctx)
         table.Lights[slot] = { position.x, position.y, position.z, static_cast<float>(slot) };
         table.FarPlanes[slot] = { it->second.Radius, 0, 0, 0 };
     }
-    table.Params = { NEAR_PLANE, 0, Strength.load(), ShowColours.load() ? 1.0f : 0.0f };
+    table.Params = { NEAR_PLANE, float(MOVING_FACE_SIZE), Strength.load(), ShowColours.load() ? 1.0f : 0.0f };
     const bool legacy=LegacyPointSoftness.load();
-    table.Softness = { PointSoftness.load() * (legacy?1.0f:sun_softness_settings::Spread), legacy?1.0f:0.0f, 0, 0 };
+    table.Softness = { PointSoftness.load() * (legacy?1.0f:sun_softness_settings::Spread), legacy?1.0f:0.0f, float(FACE_SIZES[0]), 0 };
     for (int slot = 0; slot < MAX_LIGHTS; ++slot)
         table.Moving[slot] = { MovingMapUsed[slot] ? 1.0f : 0.0f, 0, 0, 0 };
     ctx->UpdateSubresource(LightTableBuffer.Get(), 0, nullptr, &table, 0, 0);
 }
 
 // runs at the end of each frame: reads back the oldest frame's records, then updates and draws the cube maps
+// Selection stays distance ordered. Track how long each selected light has
+// waited so an animated caster cannot take every routine update. Prefer a
+// missing map on a tie, then preserve the original nearest-first order.
+struct MapUpdateQueue
+{
+    Light *Next = nullptr;
+    bool Gather = false;
+    void Offer(Light &light, bool gather)
+    {
+        if (!light.WaitingSince) light.WaitingSince = FrameNumber;
+        if (!Next || light.WaitingSince < Next->WaitingSince ||
+            (light.WaitingSince == Next->WaitingSince && !light.BuiltFrame && Next->BuiltFrame))
+        {
+            Next = &light;
+            Gather = gather;
+        }
+    }
+};
+
 static void EndFrame(ID3D11Device *dev, ID3D11DeviceContext *ctx)
 {
+    const lighting_diagnostics::ShadowWorkTimer shadowWork;
     const shadowmaps::CpuScope scope(shadowmaps::MapCpu);
     if (CreateFailed)
         return;
@@ -3622,17 +3903,9 @@ static void EndFrame(ID3D11Device *dev, ID3D11DeviceContext *ctx)
     const UINT probeSlot = FrameNumber % PROBE_LATENCY;
     ReadProbes(ctx, probeSlot);
     FoldStackedLights();
-    const std::vector<uint64_t> selected = AssignSlots();
-    if (!CubeViews[SIZE_COUNT - 1] && std::any_of(selected.begin(), selected.end(), [](uint64_t key) {
-            return Lights.at(key).Slot >= SIZE_STARTS[SIZE_COUNT - 1];
-        }) && !EnsureExtraCubeArray(dev))
-    {
-        reshade::log::message(reshade::log::level::error, "Could not allocate the requested extra shadow maps.");
-        Reset();
-        CreateFailed = true;
-        return;
-    }
-
+    const int limit = LightLimit.load();
+    UpdateShadowBudget(dev, ctx, limit);
+    const std::vector<uint64_t> selected = AssignSlots(dev, ctx, limit);
 
     ComPtr<ID3D11DeviceContext1> ctx1;
     if (SUCCEEDED(ctx->QueryInterface(IID_PPV_ARGS(&ctx1))))
@@ -3642,7 +3915,16 @@ static void EndFrame(ID3D11Device *dev, ID3D11DeviceContext *ctx)
 
         StartTimer(ctx, MapTimer);
         // one new or stale map per frame, plus every map whose light has moved or whose lamp changed size
-        bool drewStale = false;
+        MapUpdateQueue pending;
+        const auto draw = [&](Light &light, bool gather) {
+            if (gather)
+            {
+                const CpuScope mapScope(StaticMapCpu);
+                GatherCasters(light);
+                ++light.Version;
+            }
+            DrawCubeMap(ctx1.Get(), light);
+        };
         // the glow light resized longest ago, drawn as the frame's stale map when no other map is stale, so lights a
         // slider keeps resizing take turns and do not hold back new and stale maps; one whose map is older than
         // REFRESH_INTERVAL is stale like any other
@@ -3671,29 +3953,19 @@ static void EndFrame(ID3D11Device *dev, ID3D11DeviceContext *ctx)
             const bool stale = !light.BuiltFrame || light.RedrawNow
                 || ((light.BuiltVersion < light.Version || (light.Glow && radiusChanged))
                     && light.BuiltFrame + REFRESH_INTERVAL < FrameNumber);
-            if (moved || resized || light.SlotChanged || (stale && !drewStale))
+            if (moved || resized || light.SlotChanged)
+                draw(light, light.Glow && radiusChanged);
+            else if (stale)
+                pending.Offer(light, light.Glow && radiusChanged);
+            else
             {
-                if (light.Glow && radiusChanged)
-                {
-                    const CpuScope mapScope(StaticMapCpu);
-                    GatherCasters(light);
-                    ++light.Version;
-                }
-                DrawCubeMap(ctx1.Get(), light);
-                drewStale = drewStale || !(moved || resized);
+                light.WaitingSince = 0;
+                if (light.Glow && radiusChanged && (!resizedGlow || light.BuiltFrame < resizedGlow->BuiltFrame))
+                    resizedGlow = &light;
             }
-            else if (light.Glow && radiusChanged && (!resizedGlow || light.BuiltFrame < resizedGlow->BuiltFrame))
-                resizedGlow = &light;
         }
-        if (resizedGlow && !drewStale)
-        {
-            {
-                const CpuScope mapScope(StaticMapCpu);
-                GatherCasters(*resizedGlow);
-                ++resizedGlow->Version;
-            }
-            DrawCubeMap(ctx1.Get(), *resizedGlow);
-        }
+        if (pending.Next) draw(*pending.Next, pending.Gather);
+        else if (resizedGlow) draw(*resizedGlow, true);
         // Keep all legacy mandatory/new/stale work above. Additional small-pose
         // refreshes let the existing continuous source filter reach the maps,
         // with a bounded extra cost and no history blended from another origin.

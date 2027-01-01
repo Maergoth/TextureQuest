@@ -20,6 +20,14 @@ TextureQuest is a community texture pack for **EverQuest II Origins**. Its aim i
 
 The pack covers **40,978 texture names**, mostly at **1K or 2K**, with selected large creatures and heavily stretched surfaces at **4K**. Some names share the same texture. It covers equipment, characters, creatures and environments. The pack keeps the game's models and animations. Optional Graphical Effects below change lighting. Some fine detail is newly generated, and results vary by texture.
 
+## 1.13.34 Lighting and anti-aliasing
+
+**Low now keeps only the texture and material map replacements.** For added lighting, select Medium, High or Max under **Home → TextureQuest → Quality Presets**.
+
+Use **Home → TextureQuest → Advanced → Anti-aliasing** to choose **None**, **Spatial** or **Temporal**.
+The update also improves moving shadows, reduces flicker at a distance and speeds up scenes with many glowing lights.
+Textures load in the background. Keep your existing 1.3.6 texture files.
+
 ## 1.13.33 Texture setup progress
 
 The launcher shows the current stage, file counts and elapsed time. A second window on the same data folder can follow the active update. Use the first window to pause. GitHub connections now use Windows certificate verification.
@@ -91,34 +99,28 @@ then **Apply changes**. **Press Home to show or hide settings**, then choose
 individual controls are in **Advanced**, with captures, statistics and logging in
 **Debug**. The comparison checkbox and active experimental labels are removed.
 
-| Preset | Hardware starting point | Shared shadow maps | Emissive / particle lights | Particle character shadows |
-| --- | --- | ---: | ---: | ---: |
-| Low | RTX 2060 | 64 | Off / Off | Off |
-| Medium | RTX 3070 | 128 | 128 / Off | Off |
-| High | RTX 4080 | 256 | 256 / 64 | 64 |
-| Max | RTX 5090 | 512 | 512 / 128 | 128 |
+| Preset | Hardware starting point | Shared shadow maps | Emissive / particle lights | Particle character shadows | Anti-aliasing |
+| --- | --- | ---: | ---: | ---: | --- |
+| Low | Textures only | Off | Off / Off | Off | None |
+| Medium | RTX 3070 | 128 | 128 / Off | Off | Spatial |
+| High | RTX 4080 | 256 | 256 / 64 | 64 | Spatial |
+| Max | RTX 5090 | 512 | 512 / 128 | 128 | Temporal |
 
-These are engineering starting points, not hardware benchmark or FPS guarantees.
-Resolution, crowds, the CPU and multiple clients all affect the available budget.
-Low is the fresh-install default. Every preset enables **16x anisotropic filtering**,
-AO and point-light shadows. Low disables character shadows and all emissive lights;
-Medium enables character shadows and object emission but disables particle lights.
-High and Max enable particle emission, surface-light smoothing and sun processing.
-Max uses full supported capacities while preserving your chosen brightness,
-radius and shadow softness. Rebuilt lamp lighting, corrective sun direction and
-smooth text start off on fresh profiles; presets leave existing choices alone.
+**Low** is the default. It keeps EQ2's own lighting, shadows and filtering.
+**Medium** adds 16x anisotropic filtering, ambient occlusion, object lighting,
+character shadows and 512-pixel moving shadow faces. **High** adds sun and
+particle lighting, smoother surface lighting and 768-pixel moving shadows.
+**Max** doubles High's light limits, uses 1024-pixel moving shadows and
+stabilizes distant detail with Temporal AA.
 
-Choosing a preset applies performance features and capacities. Appearance
-preferences survive and do not make the preset Custom. Custom means the effective
-performance settings differ from all four presets. Frame Gen and Neural Rendering
-start off on fresh installs and remain independent of presets. Upscaling and
-Reflex driver mode stay removed. See the [graphics guide](docs/GRAPHICS_FEATURES.md)
-for the preset tradeoffs and the shared shadow-pool limit.
+These are starting points. Performance depends on resolution, scene and number
+of clients. Manual overrides can show **Custom**. Frame Gen and Neural Rendering
+are independent and start off. The [graphics guide](docs/GRAPHICS_FEATURES.md)
+covers memory requirements and saved preferences.
 
 **Numpad \*** switches textures and graphics off/on without changing your choices.
-Uncheck Point-light shadows, Ambient occlusion and Sun lighting to stop world
-light/depth processing. Filtering and textures work separately. Other enabled
-ReShade effects can still need depth.
+Choose **Low** to leave replacement textures active with native lighting. Other
+ReShade effects may still use depth.
 
 Frame Gen offers **2x / 3x / 4x** where supported. Neural Rendering is under
 Advanced. Motion is estimated; performance and image quality depend on the scene

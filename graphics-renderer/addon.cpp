@@ -195,6 +195,11 @@ static bool TQPresetSetting(const char *name, T &value, bool apply)
         return true;
     };
     if (key == "AnisotropicFiltering") return live(AnisotropyEnabled);
+    if (key == "SceneAA") {
+        if (apply) tq_aa::Requested = tq_aa::ValidMode(static_cast<int>(value));
+        else value = static_cast<T>(static_cast<int>(tq_aa::Requested.load()));
+        return true;
+    }
     if (key == "Anisotropy") {
         if (apply) AnisotropyLevel = ANISOTROPY_LEVELS - 1;
         else value = static_cast<T>(2 << AnisotropyLevel.load());
@@ -262,11 +267,12 @@ static bool TQPresetSetting(const char *name, T &value, bool apply)
     return false;
 }
 
-extern "C" __declspec(dllexport) int32_t TextureQuestWorldGraphicsQualityPreset()
+static int32_t TQMatchingPreset(bool ignoreMissingAA)
 {
     for (unsigned index = 0; index < tq_quality::Count; ++index) {
         bool matches = true;
         tq_quality::VisitSettings(index, [&](const char *name, auto expected) {
+            if (ignoreMissingAA && std::string_view(name) == "SceneAA") return;
             auto actual = expected;
             if (!TQPresetSetting(name, actual, false)) { matches = false; return; }
             if constexpr (std::is_floating_point_v<decltype(expected)>)
@@ -278,6 +284,49 @@ extern "C" __declspec(dllexport) int32_t TextureQuestWorldGraphicsQualityPreset(
     return -1;
 }
 
+extern "C" __declspec(dllexport) int32_t TextureQuestWorldGraphicsQualityPreset()
+{
+    return TQMatchingPreset(false);
+}
+
+// Before SceneAA was introduced the saved name could be stale after manual
+// edits. Match the actual controls and preserve every explicit AA choice.
+static tq_aa::Mode TQInitialAA(bool saved, int value)
+{
+    if (saved) return tq_aa::ValidMode(value);
+    const int tier = TQMatchingPreset(true);
+    const auto world = shadows::SelectedWorldFeatures();
+    auto mode = (world.point || world.ao || world.sun || world.surface)
+        ? tq_aa::Mode::Spatial : tq_aa::Mode::None;
+    if (tier >= 0)
+        tq_quality::VisitSettings(static_cast<unsigned>(tier), [&](const char *name, auto setting) {
+            if (std::string_view(name) == "SceneAA")
+                mode = tq_aa::ValidMode(static_cast<int>(setting));
+        });
+    return mode;
+}
+
+// Low has no sampler or surface pass. Keep prior appearance preferences across Low -> Low,
+// restarting the client, and switching back to a lighting preset in either settings UI.
+template<class Read, class Write>
+static void TQTextureOnlyPreferences(bool entering, Read read, Write write)
+{
+    auto preserve = [&](const char *preference, const char *key, auto current) {
+        if (!TQPresetSetting(key, current, false)) return;
+        if (entering) {
+            if (static_cast<float>(current) > 0) write(preference, current);
+            return;
+        }
+        decltype(current) previous{};
+        if (!read(preference, previous) || !(static_cast<float>(previous) > 0)) return;
+        if (current == 0 && static_cast<float>(previous) <= 100 && TQPresetSetting(key, previous, true))
+            write(key, previous);
+        write(preference, decltype(current){});
+    };
+    preserve("TextureQuestLowSurfaceSaturation", "SurfaceSaturation", 0.0f);
+    preserve("TextureQuestLowSmoothInterfaceText", "SmoothInterfaceText", false);
+}
+
 extern "C" __declspec(dllexport) uint32_t TextureQuestApplyWorldGraphicsQualityPreset(uint32_t index)
 {
     // Validate every key before changing anything; future schema extensions must
@@ -286,6 +335,9 @@ extern "C" __declspec(dllexport) uint32_t TextureQuestApplyWorldGraphicsQualityP
     if (!tq_quality::VisitSettings(index, [&](const char *name, auto value) {
         known = TQPresetSetting(name, value, false) && known;
     }) || !known) return 0;
+    TQTextureOnlyPreferences(index == 0,
+        [](const char *key, auto &value) { return reshade::get_config_value(nullptr, CONFIG_SECTION, key, value); },
+        [](const char *key, auto value) { reshade::set_config_value(nullptr, CONFIG_SECTION, key, value); });
     tq_quality::VisitSettings(index, [&](const char *name, auto value) {
         TQPresetSetting(name, value, true);
         // The logical toggle stores the existing native softness/preferences;
@@ -331,6 +383,17 @@ static bool TQHasExistingWorldSettings()
 
 static void DrawSettings(effect_runtime *)
 {
+    int aa = static_cast<int>(tq_aa::Requested.load());
+    if (ImGui::Combo("Anti-aliasing", &aa, "None\0Spatial\0Temporal\0"))
+    {
+        tq_aa::Requested = tq_aa::ValidMode(aa);
+        reshade::set_config_value(nullptr, CONFIG_SECTION, "SceneAA", aa);
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("None leaves EQ2's image unchanged. Spatial smooths edges in this frame.\n"
+                          "Temporal reduces distant shimmer using the previous frame and uses more video memory.\n"
+                          "All modes leave the interface alone.");
+
     bool enabled = AnisotropyEnabled;
     if (ImGui::Checkbox("Anisotropic filtering (16x)", &enabled))
     {
@@ -412,12 +475,12 @@ static bool TQApplySamplerStage(device*api,ID3D11Device*dev,ID3D11DeviceContext*
     }
     return ok;
 }
-static uint64_t TQLightingSettingsIdentity()
+static uint64_t TQLightingSettingsIdentity(bool compare=false)
 {
     uint64_t hash = 0xcbf29ce484222325ull;
     const auto add = [&](uint64_t value) { hash = (hash ^ value) * 0x100000001b3ull; };
     const auto real = [&](float value) { add(std::bit_cast<uint32_t>(value)); };
-    add(tq_world::Managed.Requested()); add(shadows::Enabled.load());
+    add(compare || tq_world::Managed.Requested()); add(shadows::Enabled.load());
     add(AnisotropyEnabled.load()); add(BilinearEnabled.load()); add(shadows::OwnLampShaders.load());
     add(shadowmaps::LightLimit.load()); add(shadowmaps::ParticleShadowLimit.load());
     add(shadowmaps::MovingShadows.load()); add(shadowmaps::LegacyPointSoftness.load());
@@ -446,15 +509,40 @@ static void TQWorldBoundary(command_queue*queue,swapchain*,const rect*,const rec
     static std::uint32_t lastFiltering=0;
     const std::uint32_t filtering=(wanted&&AnisotropyEnabled?1u:0u)|(wanted&&BilinearEnabled?2u:0u);
     const auto work=tq_world::WorldMask(shadows::SelectedWorldFeatures(),wanted,capture::State==capture::Phase::Capturing);
+    bool keepLights=false;
+    if(tq_world::Comparison.Active()) {
+        using Decision=tq_world::LightingComparison::Decision;
+        const auto decision=tq_world::Comparison.Advance(
+            reinterpret_cast<uintptr_t>(lightbuffer::LightBuffer.Get()),TQLightingSettingsIdentity(true),
+            wanted,!(work&tq_world::CaptureWork) && (!wanted || (work&tq_world::PointWork)),shadowmaps::LOADING_FRAMES);
+        if(decision==Decision::Hold && wanted) return; // wait for a confirmed scene or loading screen
+        if(decision==Decision::LostScene || decision==Decision::Changed) {
+            lightbuffer::SuspendScene();
+            shadows::SuspendPointScene();
+            reshade::log::message(reshade::log::level::info,decision==Decision::LostScene ?
+                "Lighting history cleared: native scene lost" : "Lighting history cleared: graphics selection changed");
+        } else if(decision==Decision::Resume) {
+            keepLights=true;
+            char details[192];
+            sprintf_s(details,"Lighting history resumed: %zu lamp and emitter records, %zu cached casters, %zu tracked particles",
+                shadowmaps::Lights.size(),shadowmaps::Casters.size(),particle_emission::Retained.Size());
+            reshade::log::message(reshade::log::level::info,details);
+        }
+    }
+    lightbuffer::CommitSceneAA(wanted ? tq_aa::Requested.load() : tq_aa::Mode::None);
     if(wanted==was&&!samplerRetry&&filtering==lastFiltering&&work==tq_world::Work.Mask())return;
     auto*ctx=reinterpret_cast<ID3D11DeviceContext*>(queue->get_native());
     if(!ctx||ctx->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return;
     Microsoft::WRL::ComPtr<ID3D11Device>dev;ctx->GetDevice(&dev);
     // The next-frame render gate changes here only. Requested upstream choices
     // are never overwritten or persisted by this master control.
+    if(was && !wanted && !work && tq_world::Work.Point() && !(tq_world::Work.Mask()&tq_world::CaptureWork)) {
+        keepLights=tq_world::Comparison.Begin(reinterpret_cast<uintptr_t>(lightbuffer::LightBuffer.Get()),
+            TQLightingSettingsIdentity(true),lightbuffer::CanCompareLights());
+    }
     tq_world::Managed.Commit(wanted);
     const bool startTracking=!tq_world::Work.Tracking()&&work!=0;
-    shadows::CommitWorldWork(work);
+    shadows::CommitWorldWork(work,keepLights);
     if(startTracking)capture::RefreshBindings(ctx);
     if(wanted==was&&!samplerRetry&&filtering==lastFiltering)return;
     const bool restore=filtering!=lastFiltering||!wanted||samplerRetry;
@@ -470,13 +558,22 @@ static void TQWorldBoundary(command_queue*queue,swapchain*,const rect*,const rec
         ok=TQApplySamplerStage(queue->get_device(),dev.Get(),ctx,&ID3D11DeviceContext::CSGetSamplers,&ID3D11DeviceContext::CSSetSamplers,enabled)&&ok;
     };
     if(restore)apply(false);
-    if(wanted)apply(true);
+    if(filtering)apply(true);
     TQSamplerBoundary=false;
     samplerRetry=!ok;
-    if(wanted&&!was)shadowmaps::RebuildAll();
+    if(wanted&&!was&&!keepLights&&(work&tq_world::PointWork))shadowmaps::RebuildAll();
     if(!ok)reshade::log::message(reshade::log::level::error,"TextureQuest world sampler transition could not restore every original descriptor");
 }
-static void TQWorldDeviceReleased(device*dev){lighting_diagnostics::Release();tq_world::Work.Clear();tq_world::Managed.Release(dev->get_native());}
+static void TQWorldDeviceReleased(device*dev)
+{
+    tq_world::Comparison.Cancel();
+    // A very short session can lose its last device before the shader
+    // compiler finishes. Drain here, outside DLL detach and the loader lock.
+    if(shadows::CompiledShaders.valid())shadows::CompiledShaders.wait();
+    lighting_diagnostics::Release();
+    tq_world::Work.Clear();
+    tq_world::Managed.Release(dev->get_native());
+}
 extern "C" __declspec(dllexport) uint32_t TextureQuestWorldGraphicsABI()noexcept{return 1;}
 extern "C" __declspec(dllexport) void TextureQuestSetWorldGraphicsEnabled(uint32_t enabled)noexcept{tq_world::Managed.Request(enabled);}
 extern "C" __declspec(dllexport) void TextureQuestDrawWorldGraphicsAdvanced(effect_runtime*runtime)
@@ -513,6 +610,12 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
         if (freshWorldSettings) {
             TQApplyFreshWorldDefaults();
             TextureQuestApplyWorldGraphicsQualityPreset(0);
+        } else {
+            int aa = 0;
+            const bool saved = reshade::get_config_value(nullptr, CONFIG_SECTION, "SceneAA", aa);
+            tq_aa::Requested = TQInitialAA(saved, aa);
+            if (!saved)
+                reshade::set_config_value(nullptr, CONFIG_SECTION, "SceneAA", static_cast<int>(tq_aa::Requested.load()));
         }
         // Register after upstream frame cleanup; same pinned provider dispatch
         // order also releases the owner after its module/device cleanup.

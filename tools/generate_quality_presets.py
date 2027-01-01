@@ -22,10 +22,15 @@ def render(contract):
         if set(row['settings']) != {'EQ2Graphics'}:
             raise ValueError('Presets must only own world graphics settings')
         settings = row['settings']['EQ2Graphics']
+        # Low pauses these two appearance settings. Other tiers restore any
+        # saved values, without requiring fixed values for preset detection.
+        paused = {'SmoothInterfaceText', 'SurfaceSaturation'}
         if keys is None:
-            keys = set(settings)
-        if set(settings) != keys:
-            raise ValueError('Every preset must cover the same settings')
+            if settings.get('SmoothInterfaceText') is not False or settings.get('SurfaceSaturation') != 0:
+                raise ValueError('Low must disable UI smoothing and surface colour')
+            keys = set(settings) - paused
+        if set(settings) != (keys | paused if index == 0 else keys):
+            raise ValueError('Every preset must cover the same performance settings')
         lines.append(f'    case {index}:')
         for key, value in settings.items():
             if not key.isascii() or not key.isalnum():
@@ -44,7 +49,7 @@ def render(contract):
     fresh = contract.get('fresh_defaults', {})
     if set(fresh) != {'EQ2Graphics'}:
         raise ValueError('Fresh defaults must cover world graphics appearance settings')
-    if set(fresh['EQ2Graphics']) & keys:
+    if set(fresh['EQ2Graphics']) & (keys | paused):
         raise ValueError('Fresh appearance defaults must be independent of preset ownership')
     lines.append('template<class Visitor> void VisitFreshDefaults(Visitor visit) {')
     for key, value in fresh['EQ2Graphics'].items():
