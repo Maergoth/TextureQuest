@@ -15,6 +15,8 @@ from texturequest_release import check_pause
 from texturequest_direct import _download
 import texturequest_graphics_catalog as catalog
 import texturequest_map_cache as map_cache
+import texturequest_compact as compact
+import texturequest_compact_store as compact_store
 from texturequest_shared_textures import resolve
 
 REPOSITORY = 'https://github.com/Maergoth/TextureQuest-Textures'
@@ -186,10 +188,58 @@ class DDSStore:
         need(sum(r['bytes'] for r in rows) == prepared['object_bytes'], 'DDS roster byte accounting')
         return rows
 
+    def _packed_pins(self, previous):
+        """Only reuse compressed fingerprints from a committed preparation."""
+        if not previous or 'packed_maps' not in previous:
+            return {}
+        try:
+            pin = previous['packed_maps']
+            path = core._plain(pin['path'], self.base/'metadata')
+            need(0 < pin['bytes'] <= MAX_INDEX, 'Invalid material cache inventory')
+            with catalog.held(path) as (stream, size):
+                need(size[2] == pin['bytes'], 'Material inventory size changed')
+                raw = stream.read()
+                need(sha(raw) == pin['sha256'], 'Material inventory checksum changed')
+            result = core._json(raw)
+            return result if isinstance(result, dict) else {}
+        except (OSError, ValueError, TypeError, KeyError):
+            # Missing or damaged shortcuts force full decompression + SHA checks.
+            return {}
+
+    def _compact_inventory(self, prepared, rows):
+        """Validate compact metadata on the fast path without opening each DDS."""
+        if 'compact_count' not in prepared and 'compact_cache' not in prepared:
+            return {}
+        complete = 'compact_cache' in prepared
+        need(prepared.get('distribution') == 'generated-channels-only' and
+             (not complete or type(prepared['compact_cache']) is int and prepared['compact_cache'] == 1),
+             'Invalid compact cache version')
+        pins = self._packed_pins(prepared)
+        count = packed = stored = 0
+        for obj in rows:
+            pin = pins.get(obj['sha256'])
+            is_compact = isinstance(pin, dict) and pin.get('format') == 'tqc'
+            if complete or is_compact:
+                need(is_compact == compact.eligible(obj), 'Compact texture selection differs')
+            if pin is None:
+                stored += obj['bytes']
+                continue
+            need(isinstance(pin, dict) and type(pin.get('bytes')) is int and 9 < pin['bytes'] < obj['bytes']
+                 and re.fullmatch('[a-f0-9]{64}', str(pin.get('sha256'))) is not None
+                 and (is_compact or ('format' not in pin and map_cache.eligible(obj['bytes']))),
+                 'Invalid packed texture pin')
+            count += int(is_compact)
+            packed += 1
+            stored += pin['bytes']
+        need(count == prepared.get('compact_count') and len(pins) == packed == prepared.get('packed_count')
+             and stored == prepared.get('stored_bytes'), 'Compact cache accounting differs')
+        return pins
+
     def verify(self, prepared, full=True, *, overall=None, pause=None):
         need(prepared.get('schema') == 'texturequest-loose-dds-prepared-v1', 'Unsupported DDS preparation')
         need(core._plain(prepared['object_root']) == self.objects, 'DDS root changed')
         rows = self.object_rows(prepared)
+        pins = self._compact_inventory(prepared, rows)
         for checked, obj in enumerate(rows):
             if overall is not None and checked % 64 == 0:
                 check_pause(pause)
@@ -197,6 +247,15 @@ class DDSStore:
             need(obj['entry'] == 'dds/' + obj['sha256'] + '.dds' and
                  re.fullmatch('[a-f0-9]{64}', obj['sha256']) is not None, 'DDS prepared path changed')
             path = core._plain(self.objects / obj['entry'], self.objects)
+            if prepared.get('distribution') == 'generated-channels-only':
+                sibling = path.with_suffix('.tqc')
+                pin = pins.get(obj['sha256'], {})
+                expected = pin if pin.get('format') == 'tqc' else None
+                if expected or (sibling.exists() and compact.eligible(obj)):
+                    # A paused migration can have valid compact files before the
+                    # new pointer is committed. Such files have no shortcut pin.
+                    compact_store.verify(core._plain(sibling, self.objects), obj, full=full, known=expected)
+                    continue
             if (prepared.get('distribution') == 'generated-channels-only' and not path.exists()
                     and map_cache.eligible(obj['bytes'])):
                 packed = core._plain(path.with_suffix('.tqz'), self.objects)
@@ -245,6 +304,7 @@ class DDSStore:
                      obj.get('entry') == 'dds/' + obj['sha256'] + '.dds' and type(obj.get('bytes')) is int and
                      128 <= obj['bytes'] <= catalog.MAX_DDS + 4096, repair)
             need(len({obj['sha256'] for obj in rows}) == len(rows), repair)
+            self._compact_inventory(prepared, rows)
             map_pin = prepared['map']
             need(HEADER.size <= map_pin['bytes'] <= MAX_BYTES, repair)
             map_path = core._plain(map_pin['path'], self.base)

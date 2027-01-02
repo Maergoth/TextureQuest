@@ -1,9 +1,9 @@
 {
-  "revision": "TextureQuest 1.13.37",
-  "integration_base_commit": "9413279149a959f37be88e018609350aeed0d865",
+  "revision": "TextureQuest 1.13.40",
+  "integration_base_commit": "becb5890b39891fec1b8fbcda563208e7f762032",
   "native_release_asset": {
-    "bytes": 510976,
-    "sha256": "b2e5a8b7f09d41744033d06c42ac21723ca6af98019a6523fc91e729d7b46e2c"
+    "bytes": 3788288,
+    "sha256": "15a6d591e562ee103364851335d25ba72d74c84ac5c8f9f23a48b92f7f5a23c9"
   },
   "compile_targets": [
     "addon.cpp",
@@ -11,27 +11,46 @@
     "deps/libdeflate/lib/zlib_decompress.c",
     "deps/libdeflate/lib/adler32.c",
     "deps/libdeflate/lib/utils.c",
-    "deps/libdeflate/lib/x86/cpu_features.c"
+    "deps/libdeflate/lib/x86/cpu_features.c",
+    "deps/zstd/common/debug.c",
+    "deps/zstd/common/entropy_common.c",
+    "deps/zstd/common/error_private.c",
+    "deps/zstd/common/fse_decompress.c",
+    "deps/zstd/common/xxhash.c",
+    "deps/zstd/common/zstd_common.c",
+    "deps/zstd/decompress/huf_decompress.c",
+    "deps/zstd/decompress/zstd_ddict.c",
+    "deps/zstd/decompress/zstd_decompress.c",
+    "deps/zstd/decompress/zstd_decompress_block.c"
   ],
   "build": {
     "exit_code": 0,
     "command": {
-      "bytes": 1147,
-      "sha256": "57efef47eac17fbdd458ae49feeb998f767c2998a6ae5a7435e5e6dfc4fd4fdf"
+      "bytes": 2238,
+      "sha256": "91ca52720f5873b4378c2095c8fdf173b535f09edcbf5b365f1c82b28ed5aab2"
     },
     "log": {
-      "bytes": 71108,
-      "sha256": "5ff8dfef1af94e19b6d3d946dce9580458b602f39983277bcb7b171c5894ab24"
+      "bytes": 129430,
+      "sha256": "893b58550ae3c1702ace55e0c0890cf3c80c4e0354d6c4f655f752f5dd22f9b6"
     }
   },
+  "resources": [
+    {
+      "name": "src/assets/compact-v1.bin",
+      "type": "RCDATA",
+      "id": 661,
+      "bytes": 3193749,
+      "sha256": "b3b2e5a6e545b908444934807be016928d65c033b62a7d3a5e65d659a12a74d1"
+    }
+  ],
   "previous_release": {
-    "revision": "TextureQuest 1.13.35",
+    "revision": "TextureQuest 1.13.37",
     "native_release_asset": {
-      "bytes": 498176,
-      "sha256": "31c04cfda787603fcb3222951348127de1db50c56b413e7b6521258e008355da"
+      "bytes": 510976,
+      "sha256": "b2e5a8b7f09d41744033d06c42ac21723ca6af98019a6523fc91e729d7b46e2c"
     }
   },
-  "qualification": "NVAPI low latency requests and Sleep on the focused source swapchain with active managed Frame Gen. Tested on a private D3D11 host with the bundled ReShade and simulated generation status. In-game latency not measured.",
+  "qualification": "Compact cache and existing DDS/TQZ files. Both paths passed the 346-row read test, stream tests and hardware DX11/ReShade host with 14 readback cases and 1,792 view cycles. Live EQ2 gameplay unverified.",
   "build_validation": {
     "strict_w4_wx": true,
     "warnings": 0,
@@ -41,13 +60,28 @@
   "actual_compiled_files": [
     {
       "name": "addon.cpp",
-      "bytes": 47921,
-      "sha256": "9379e78b0fa9ca7ad9fb9e3fd52e3750dbeb1d9d9cc7c5e8d1c693ebde0033e2"
+      "bytes": 48255,
+      "sha256": "0eac4010f8ee2a52f3acee8a8c7858d5b6996457b9c6bfef50e118342c532485"
     },
     {
       "name": "aio_controller.hpp",
       "bytes": 3300,
       "sha256": "7c7e243c2be32fedaba510e17b6a5ba29bb83b35a3b2bbd1c20716d873061875"
+    },
+    {
+      "name": "compact_cache.hpp",
+      "bytes": 13368,
+      "sha256": "e028e1e97856ba865d6efaa87b79745da82d955d43933129c15ab4bcb1a95110"
+    },
+    {
+      "name": "compact_index.hpp",
+      "bytes": 2857,
+      "sha256": "6eebe55546b3e727fea09152ea78e6b4bcf3c59fd952ce1303e9349fae7e40c0"
+    },
+    {
+      "name": "compact_index.rc",
+      "bytes": 133,
+      "sha256": "da1039075a36d9233cdde919821f45ba0057b5bcb7559d13fb9eb5e0ddf5a140"
     },
     {
       "name": "compressed_map.hpp",
@@ -61,8 +95,8 @@
     },
     {
       "name": "dds_reader.hpp",
-      "bytes": 7248,
-      "sha256": "027061af301e39206efa2b0491af63fda45951767d67fbf9d43815e20c720b90"
+      "bytes": 8704,
+      "sha256": "e7f371ef194544fd6029210035afb9d2db4b8b01b31464044998100fcf32b548"
     },
     {
       "name": "deps/imgui/imconfig.h",
@@ -198,6 +232,161 @@
       "name": "deps/xxhash/xxhash.h",
       "bytes": 275557,
       "sha256": "da96ca610ee67a648aeaf7ef409c4fd0cd71c3421eb9865b407f002af31917b8"
+    },
+    {
+      "name": "deps/zstd/common/allocations.h",
+      "bytes": 1623,
+      "sha256": "9db82e1df59c57301c3671b27cea881190822827064cd82ac81ef04bcbdd3149"
+    },
+    {
+      "name": "deps/zstd/common/bits.h",
+      "bytes": 5953,
+      "sha256": "a7c538410d152df8a7ec6ecca194804f6d9fb998a92765513b38aa6f00226448"
+    },
+    {
+      "name": "deps/zstd/common/bitstream.h",
+      "bytes": 18759,
+      "sha256": "4cea5346c901cbcd6107b54af281d3b347a9abac1ba8bf4944eb7cc7b172cfd7"
+    },
+    {
+      "name": "deps/zstd/common/bmi2.h",
+      "bytes": 1382,
+      "sha256": "ff6ba7c8ce34edf8babbd258fccb8bf1924030b06e958fa75a5aa94cec0b886c"
+    },
+    {
+      "name": "deps/zstd/common/compiler.h",
+      "bytes": 17829,
+      "sha256": "6b20c4078f999648cb3b7361ebf9606884934f23472aae75ca3c61e8d829c971"
+    },
+    {
+      "name": "deps/zstd/common/cpu.h",
+      "bytes": 5438,
+      "sha256": "23d520b536a6f23114e66549d03a967b1f24b15560c5b1ebd47ee392ccee4a1c"
+    },
+    {
+      "name": "deps/zstd/common/debug.c",
+      "bytes": 1091,
+      "sha256": "7ab1ea104acf3243fc1cd4e6d2514046f1dfc1101c7c676145c8da080e8c24ca"
+    },
+    {
+      "name": "deps/zstd/common/debug.h",
+      "bytes": 3925,
+      "sha256": "8260cd5087b8309679c61b772b535688993c61a675a30481b8ae55b45740ba15"
+    },
+    {
+      "name": "deps/zstd/common/entropy_common.c",
+      "bytes": 13440,
+      "sha256": "602ae4bcfc9c7504cd65c33ae97856a9b47a59c60360a2e60fcf68cc67d9e69c"
+    },
+    {
+      "name": "deps/zstd/common/error_private.c",
+      "bytes": 3905,
+      "sha256": "3f5873b2626ca1cdf554b7ec7b04ea0ef296fd0f6882d7fad42448b7e2dbb41c"
+    },
+    {
+      "name": "deps/zstd/common/error_private.h",
+      "bytes": 6438,
+      "sha256": "ae077bb433eb150ee247410a0357f910b9c07be839c6a9abe0b2e6b18ceb716d"
+    },
+    {
+      "name": "deps/zstd/common/fse.h",
+      "bytes": 30033,
+      "sha256": "5235ce1e512bf80204d013b1f4cecd776fdaa9effddb48308bce08f6d0b84499"
+    },
+    {
+      "name": "deps/zstd/common/fse_decompress.c",
+      "bytes": 12564,
+      "sha256": "3adf254e218a70440e154cc175e27916baa360e3f034f47cbc59f04a905ed2d6"
+    },
+    {
+      "name": "deps/zstd/common/huf.h",
+      "bytes": 14119,
+      "sha256": "9a83d899c8c9bf03389d482562090ec2443bc0f87f27864a2b891b180333f2d4"
+    },
+    {
+      "name": "deps/zstd/common/mem.h",
+      "bytes": 12939,
+      "sha256": "4dd5fe76fa30a020cd4b3af3134ae143920300a1fe54baac1a5da73297e66783"
+    },
+    {
+      "name": "deps/zstd/common/portability_macros.h",
+      "bytes": 6016,
+      "sha256": "6b6d7bb5b0b37339245511ea6e5b4d7bd0c7011902b766913b522d7b12ce1911"
+    },
+    {
+      "name": "deps/zstd/common/xxhash.c",
+      "bytes": 607,
+      "sha256": "8444d064922f434b67b708a987981aa21dfeece735b48c82d31f7027d0ccef03"
+    },
+    {
+      "name": "deps/zstd/common/xxhash.h",
+      "bytes": 262488,
+      "sha256": "8cb837b21a8fe9a6b9dbcd0961ab16e733bfcbfa9e003f3a496ce07ae80aa8ee"
+    },
+    {
+      "name": "deps/zstd/common/zstd_common.c",
+      "bytes": 1797,
+      "sha256": "e85829d25434d841c96491bc9d8bb2d73c0ee80319e3d59e9ca6e2951d9592cf"
+    },
+    {
+      "name": "deps/zstd/common/zstd_deps.h",
+      "bytes": 3010,
+      "sha256": "9c77ea7d0afa8d5c868a7839e178a446a82d88eb75fd56f2fd7d9d96c5ab7c11"
+    },
+    {
+      "name": "deps/zstd/common/zstd_internal.h",
+      "bytes": 11058,
+      "sha256": "ddf2dfe9067ebf16e155a976afdb41d7ed2c2c6e2f2d52993792db9e71bd8f06"
+    },
+    {
+      "name": "deps/zstd/common/zstd_trace.h",
+      "bytes": 4562,
+      "sha256": "17f6daa4c7e97055cd1ed7bcf4d9241a4e79b465f083c5d732fda1df2f0be11e"
+    },
+    {
+      "name": "deps/zstd/decompress/huf_decompress.c",
+      "bytes": 77831,
+      "sha256": "eca96e0d94af5e74a9df09b97b5ed8e3d7120d746ff90d0d5c46693073754d04"
+    },
+    {
+      "name": "deps/zstd/decompress/zstd_ddict.c",
+      "bytes": 10740,
+      "sha256": "c83ffd9fbfcd6f3d130f5e009893cb56f41526343cf3a4f6cac01002ba3f9276"
+    },
+    {
+      "name": "deps/zstd/decompress/zstd_ddict.h",
+      "bytes": 1997,
+      "sha256": "1b11207b61ec75f51b4fed5d527ecb0a465c60ff0e54920e20e212d37cd9992a"
+    },
+    {
+      "name": "deps/zstd/decompress/zstd_decompress.c",
+      "bytes": 108862,
+      "sha256": "8d3072cf468d418526dec2c4f7628100f6b92cf1ad01d3cb0971de588dc28889"
+    },
+    {
+      "name": "deps/zstd/decompress/zstd_decompress_block.c",
+      "bytes": 109172,
+      "sha256": "c6e34030f071f774a9a5a319603e1ad5b6090bc42c2bdec21dc376cb8d99c647"
+    },
+    {
+      "name": "deps/zstd/decompress/zstd_decompress_block.h",
+      "bytes": 2682,
+      "sha256": "62ee0c6ae3f7353020538397f436b59743da8acb922068841b346f480f7078ac"
+    },
+    {
+      "name": "deps/zstd/decompress/zstd_decompress_internal.h",
+      "bytes": 10669,
+      "sha256": "2f04069139f96d8f0b0684b4efc346ac1156c618b628920c1d7134b1ebae2f39"
+    },
+    {
+      "name": "deps/zstd/zstd.h",
+      "bytes": 188212,
+      "sha256": "cad5fadfeea9087daa99d72e9533810dc2dd7b96c6cf5efc4b4be0b49a307af2"
+    },
+    {
+      "name": "deps/zstd/zstd_errors.h",
+      "bytes": 4278,
+      "sha256": "66a8c3f71d12ea6e797e4f622f31f3f8f81c41b36f48cad4f5de7d8bfb6aac0a"
     },
     {
       "name": "depth_demand_v1.hpp",

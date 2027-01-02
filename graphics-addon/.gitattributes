@@ -1,0 +1,5 @@
+/compact_*.hpp -text
+/compact_*.cpp -text
+/compact_index.rc -text
+/deps/zstd/** -text -whitespace
+/build.cmd -text whitespace=cr-at-eol

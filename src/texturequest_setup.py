@@ -83,14 +83,20 @@ def prepare_graphics(game, source_fetch, choices, store, graphics, upgrade, *,
     report('Reading the texture list and checking saved progress.')
     overall('Reading catalog', 0, 0, 0, 0)
     prepared = _saved_runtime_refresh(game, source, choices, store, upgrade.state, in_use, pause) if upgrading else None
+    # On first install write directly into the final format. An older reader
+    # must be replaced before any of its verified cache files can be retired.
+    def can_compact():
+        return bool(source.get('material_chunks')) and graphics.compact_cache_ready() is True
     if prepared is None:
         options = {}
-        if source.get('material_chunks') and not upgrading:
+        if can_compact():
+            options['compact_cache'] = True
+        if options.get('compact_cache') and not upgrading:
             from texturequest_version import APP_VERSION
             from texturequest_latest import version_number
             status = graphics.status(game)
-            # Older hooks may still serve the raw maps until the upgrade
-            # completes. Convert those maps on an explicit verify afterwards.
+            # Only the compatible, installed reader can retire legacy DDS
+            # copies of maps outside the compact index on an explicit repair.
             if (status.get('installed') and status.get('installed_app_version') == APP_VERSION
                     and version_number(APP_VERSION) >= version_number('1.13.31')
                     and not status.get('refresh_required') and not status.get('active_sessions')):
@@ -131,4 +137,9 @@ def prepare_graphics(game, source_fetch, choices, store, graphics, upgrade, *,
         upgrade.complete(game, prepared, report, pause=pause)
     else:
         graphics.activate_prepared(game, prepared)
+    # The map and its source digests are identical for both representations.
+    # Mixed files stay readable if the player pauses after the hook handoff.
+    if prepared.get('compact_cache') != 1 and can_compact():
+        prepared = store.compact_saved(prepared, in_use=in_use, pause=pause,
+                                       overall=overall, progress=report)
     return source, prepared

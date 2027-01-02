@@ -705,6 +705,9 @@ void OnTextureQuestOverlay(effect_runtime* runtime) {
         const auto jobs = Global->Stream->Snapshot();
         ImGui::Text("Texture RAM: %zu / 1024 MiB, %zu files, %llu hits, %llu reads",
                     cache.Bytes >> 20, cache.Entries, cache.Hits, cache.Loads);
+#ifdef TQ_COMPACT_CACHE
+        ImGui::Text("Compact textures: %llu verified reads",Global->Reader->CompactLoads.load(std::memory_order_relaxed));
+#endif
         ImGui::Text("Background: %zu queued, %zu loading, %zu ready, %llu applied",
                     jobs.Waiting, jobs.Working, jobs.Ready, jobs.Uploaded);
         ImGui::Text("Failed: %llu   Queue full: %llu   Peak publish batch: %.2f ms",
@@ -836,6 +839,10 @@ void Stop() {
     Log(reshade::log::level::info, "session: " + std::to_string(jobs.Uploaded) + " swapped, " + std::to_string(jobs.Failed) +
         " failed, " + std::to_string(jobs.Overflow) + " overflows, " + std::to_string(cache.Hits) + " cache hits, " +
         std::to_string(cache.Loads) + " reads, " + std::to_string(jobs.WorkerUploads) + " background uploads, peak publish batch " + std::to_string(jobs.MaxUploadUs) + " us");
+#ifdef TQ_COMPACT_CACHE
+    Log(reshade::log::level::info,"compact texture reads: " +
+        std::to_string(Global->Reader->CompactLoads.load(std::memory_order_relaxed)));
+#endif
     delete Global;
     Global = nullptr;
 }

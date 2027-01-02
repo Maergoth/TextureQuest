@@ -1,4 +1,4 @@
-TextureQuest 1.13.39 — Windows x64
+TextureQuest 1.13.40 — Windows x64
 
 First setup
 
@@ -14,10 +14,15 @@ First setup
 
 Texture pack 1.3.6 adds custom 2K surface detail, gloss and reflections to Marr.
 Updating from 1.3.5 downloads about 11 MB of new textures.
-A fresh setup downloads about 32.65 GB and uses about 51.25 GB for textures.
+A fresh setup downloads about 33 GB and uses about 27 GB for textures.
 Leave extra room for temporary files. Keep your existing data folder.
 
 Updates and repairs
+
+The first update to 1.13.40 compresses saved textures locally after updating
+the add-on. This may take a while. You can pause and resume. If you close
+the launcher during conversion, select Settings → Repair textures to finish.
+Keep the launcher and the matching add-on together when moving your setup.
 
 The launcher clears temporary copies after a successful restart. It retries
 cleanup on startup and keeps recovery files if an update fails.

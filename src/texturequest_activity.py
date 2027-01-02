@@ -22,6 +22,7 @@ TASKS = {
     'Checking final files': (3, 'Verifying the saved files', 'files'),
     'Verifying replacement textures': (3, 'Checking the new texture list', ''),
     'Applying textures': (3, 'Activating textures', ''),
+    'Compressing saved textures': (3, 'Compressing saved textures', 'textures'),
 }
 
 
@@ -120,6 +121,8 @@ class Session:
                 done, total = completed, files
             elif message == 'Checking final files':
                 self.doc['note'] = 'Checking the new cache before switching over.'
+            elif message == 'Compressing saved textures':
+                self.doc['note'] = 'Saving space on this PC. Each file is checked before the older copy is removed. You can pause and resume.'
             if step == prior and total and total == self.doc['total']:
                 done = max(done, self.doc['done'])
             self.doc.update(task=message, done=done, total=total)

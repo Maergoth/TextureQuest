@@ -1,0 +1,2 @@
+// Read-only local cache identities. Both the add-on and self-checks embed these bytes.
+661 RCDATA "..\\src\\assets\\compact-v1.bin"
