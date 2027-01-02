@@ -741,6 +741,29 @@ class GraphicsManager:
         """Whether the downloaded archives are in use: EQ2 is running with the add-on, or an older hook is installed."""
         return self.legacy_in_use() or any(self.status(g)['active_sessions'] for g in self._all_games() if self._addon_installed(g))
 
+    def compact_cache_ready(self):
+        """All readers sharing this data folder must support .tqc before any old copy retires."""
+        runtime = self._runtime()
+        if not runtime or runtime.get('compact_cache') != 1:
+            return False
+        name = runtime['addon']
+        expected, = (row for row in runtime['files'] if row['name'] == name)
+        for game in self._all_games():
+            record = self._record(game)
+            if not record or record['phase'] == 'uninstalled':
+                if self.status(game)['installed']:
+                    return False
+                continue
+            if record['phase'] != 'installed' or record.get('app_version') != APP_VERSION:
+                return False
+            folder = self._addon_folder(Path(game))
+            path = core._plain(folder / name, folder)
+            if not path.is_file() or not any(Path(row['path']) == path and row['sha256'] == expected['sha256']
+                       for row in record['files']):
+                return False
+            _pin(path, expected)
+        return True
+
     def _activate_prepared(self, game, prepared):
         """Caller holds operation/helper locks. Old maps and DDS objects remain usable."""
         DDSStore(self.state_dir).verify_for_install(prepared)

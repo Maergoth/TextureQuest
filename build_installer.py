@@ -23,6 +23,7 @@ DEST = ROOT / "dist"
 NAME = "TextureQuest"
 BANNER = Path("assets/texturequest-banner.png")
 MOVIE = BANNER.with_suffix(".mp4")
+COMPACT = Path("assets/compact-v1.bin")
 sys.path.insert(0, str(SRC))
 from texturequest_version import APP_VERSION
 VERSION = APP_VERSION
@@ -156,7 +157,11 @@ def main():
                "--specpath", str(BUILD), "--add-data", str(bundled_manifest) + ":.",
                "--add-data", str(bundled_changelog) + ":.",
                "--add-data", stage_banner(stage, source_hashes),
-               "--add-data", stage_banner(stage, source_hashes, MOVIE)]
+               "--add-data", stage_banner(stage, source_hashes, MOVIE),
+               "--add-data", stage_banner(stage, source_hashes, COMPACT),
+               "--hidden-import", "zstandard.backend_c"]
+    if importlib.metadata.version("zstandard") != "0.25.0":
+        raise ValueError("Unexpected compact texture codec version")
     if loader is not None:
         resources = BUILD / "loader-resources"
         # A build never mutates the admitted native input tree.
@@ -208,7 +213,7 @@ def main():
         if fresh != loader or admit_portable_payload(resources) != staged_loader:
             raise RuntimeError("Loader resources changed during build")
     folder = DEST / NAME
-    for asset in (BANNER, MOVIE):
+    for asset in (BANNER, MOVIE, COMPACT):
         if sha(folder / "_internal" / asset) != source_hashes["src/" + asset.as_posix()]:
             raise RuntimeError("Packaged launcher art differs from source: " + str(asset))
     if sha(folder / "_internal/CHANGELOG.md") != changelog_hash:
@@ -230,7 +235,10 @@ def main():
     # The native add-on uses a small MIT-licensed subset of NVIDIA's NVAPI ABI.
     shutil.copy2(ROOT / "graphics-addon/nvapi_reflex_types.hpp", licenses / "NVIDIA-NVAPI.txt")
     versions = {}
-    for name in ("psutil", "truststore", "xxhash", "numpy", "Pillow", "opencv-python-headless", "pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "pywin32-ctypes"):
+    zstd_license = ROOT / "graphics-addon/deps/zstd/LICENSE"
+    shutil.copy2(zstd_license, licenses / "Zstandard.txt")
+    source_hashes[zstd_license.relative_to(ROOT).as_posix()] = sha(zstd_license)
+    for name in ("psutil", "truststore", "xxhash", "numpy", "zstandard", "Pillow", "opencv-python-headless", "pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "pywin32-ctypes"):
         dist = importlib.metadata.distribution(name)
         versions[name] = dist.version
         for item in dist.files or []:

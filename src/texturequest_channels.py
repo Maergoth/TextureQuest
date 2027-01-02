@@ -4,6 +4,7 @@ No stock channel, DDS or PAK download fallback is admitted. DDSStore below is
 only the local immutable cache/receipt reader also used by the graphics manager.
 """
 from collections import Counter, defaultdict
+from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 import hashlib
@@ -30,6 +31,8 @@ import texturequest_channel_delta as delta
 import texturequest_materials as materials
 import texturequest_material_1k as one
 import texturequest_map_cache as map_cache
+import texturequest_compact as compact
+import texturequest_compact_store as compact_store
 
 _download = partial(download_archive, retry_bad_transport=True)
 
@@ -269,23 +272,64 @@ class ChannelStore(DDSStore):
         self._commit(core._plain(self.state_dir / 'dds-prepared.json', self.state_dir), value)
         return value
 
-    def _packed_pins(self, previous):
-        """Only reuse compressed fingerprints from a committed preparation."""
-        if not previous or 'packed_maps' not in previous:
-            return {}
-        try:
-            pin = previous['packed_maps']
-            path = core._plain(pin['path'], self.base/'metadata')
-            need(0 < pin['bytes'] <= MAX_INDEX, 'Invalid material cache inventory')
-            with catalog.held(path) as (stream, size):
-                need(size[2] == pin['bytes'], 'Material inventory size changed')
-                raw = stream.read()
-                need(sha(raw) == pin['sha256'], 'Material inventory checksum changed')
-            result = core._json(raw)
-            return result if isinstance(result, dict) else {}
-        except (OSError, ValueError, TypeError, KeyError):
-            # Missing or damaged shortcuts force full decompression + SHA checks.
-            return {}
+    def _storage(self, value, objects, pins, converted):
+        for key in ('packed_maps', 'packed_count', 'stored_bytes', 'compact_count', 'compact_cache'):
+            value.pop(key, None)
+        count = sum(pin.get('format') == 'tqc' for pin in pins.values())
+        if pins or converted:
+            value.update(packed_maps=self._metadata(pins), packed_count=len(pins),
+                         stored_bytes=sum(pins.get(o['sha256'],o)['bytes'] for o in objects))
+        if count or converted:
+            value['compact_count'] = count
+        if converted:
+            value['compact_cache'] = 1
+
+    def compact_saved(self, saved, *, in_use=lambda:False, pause=None, overall=lambda *_:None, progress=lambda _:None):
+        """Migrate an admitted, committed cache after a compatible hook is installed."""
+        from texturequest_processes import ensure_closed
+
+        def idle():
+            check_pause(pause)
+            ensure_closed()
+            need(not in_use(), 'Close EQ2 and update all shared installations before compressing textures.')
+
+        pointer = core._plain(self.state_dir/'dds-prepared.json', self.state_dir)
+        with core._lock(self.state_dir/'operation.lock'), core._lock(self.state_dir/'sideload/helper-owner.lock'):
+            idle()
+            need(saved.get('distribution') == 'generated-channels-only' and core._load(pointer) == saved,
+                 'Saved texture preparation changed before conversion')
+            self.verify_for_install(saved)
+            rows = self.object_rows(saved)
+            known = self._packed_pins(saved)
+            pins = {}
+            title = 'Compressing saved textures'
+            progress(title + '. Completed files are kept if paused.')
+            overall(title, 0, len(rows), 0, len(rows))
+            with compact_store.Workers(self.objects/'dds', known, pins, pause) as jobs:
+                for i, obj in enumerate(rows):
+                    check_pause(pause)
+                    if i and not i % 64:
+                        idle()
+                        done = i-len(jobs.pending)
+                        overall(title, done, len(rows), done, len(rows))
+                    path = core._plain(self.objects/obj['entry'], self.objects)
+                    if compact.eligible(obj):
+                        jobs.submit(path, obj)
+                    elif not path.exists() and map_cache.eligible(obj['bytes']):
+                        pin = self._existing_material(path, obj, False, known, False, pause)
+                        pins[obj['sha256']] = pin
+                    else:
+                        pin_file(path, obj)
+            idle()
+            overall(title, len(rows), len(rows), len(rows), len(rows))
+            updated = dict(saved)
+            self._storage(updated, rows, pins, True)
+            self._compact_inventory(updated, rows)
+            idle()
+            need(core._load(pointer)==saved, 'Saved texture preparation changed during conversion')
+            if updated != saved:
+                self._commit(pointer, updated)
+            return updated
 
     @staticmethod
     def _save_material(path, obj, raw, scalar, pause, retire=None):
@@ -327,12 +371,12 @@ class ChannelStore(DDSStore):
             return pin
 
     def prepare(self,source,game,choices,*,opener=urlopen,pause=None,progress=lambda _:None,overall=lambda *_:None,in_use=lambda:False,
-                compact_existing=False):
+                compact_existing=False,compact_cache=False):
         source=validate_source(source);game=core._plain(core.validate_game(game).parent)
         self.base=core._plain(self.base,self.state_dir)
         self.objects=core._plain(self.objects,self.base)
         self.base.mkdir(parents=True,exist_ok=True)
-        with core._lock(self.state_dir/'operation.lock'),core._lock(self.state_dir/'sideload/helper-owner.lock'):
+        with core._lock(self.state_dir/'operation.lock'),core._lock(self.state_dir/'sideload/helper-owner.lock'), ExitStack() as stack:
             need(not in_use(),'Close EQ2 before preparing texture updates.')
             pointer=core._plain(self.state_dir/'dds-prepared.json',self.state_dir)
             previous=None
@@ -347,6 +391,11 @@ class ChannelStore(DDSStore):
             known_packed = self._packed_pins(previous)
             packed_maps = {}
             self.objects.mkdir(exist_ok=True);core._plain(self.objects/'dds',self.objects).mkdir(exist_ok=True)
+            jobs = None
+            repair_admitted = False
+            if compact_cache:
+                need(not in_use(),'Close EQ2 before compacting textures.')
+                jobs = stack.enter_context(compact_store.Workers(self.objects/'dds', known_packed, packed_maps, pause))
             downloads=core._plain(self.base/'downloads',self.base);downloads.mkdir(exist_ok=True)
             scratch=core._plain(self.base/'scratch',self.base);scratch.mkdir(exist_ok=True)
             assembler=codec.LocalAssembler(None,scratch,catalog)
@@ -362,6 +411,28 @@ class ChannelStore(DDSStore):
             cancelled=threading.Event()
             def stopped():
                 return cancelled.is_set() or bool(pause and pause())
+            def repair_compact(row, stamp):
+                nonlocal repair_admitted
+                key = row['object_sha256']
+                path = core._plain(self.objects/'dds'/(key+'.dds'), self.objects)
+                known = known_packed.get(key)
+                need(previous and previous.get('compact_count') and isinstance(known,dict) and
+                     known.get('format') == 'tqc',
+                     f'Unrecognized file. Move {path.with_suffix(".tqc")} aside and run Repair textures.')
+                if not repair_admitted:
+                    # Authorize recovery from the committed roster and packed inventory,
+                    # never from the hash-shaped filename alone.
+                    self.verify_for_install(previous)
+                    repair_admitted = True
+                check_pause(pause)
+                need(not in_use(),'Close EQ2 before repairing compact textures.')
+                obj = dict(sha256=key,bytes=128+row['target']['mip_bytes']+row['target']['tail_bytes'])
+                preserved = compact_store.preserve_damaged(path, obj, known, stamp, pause)
+                progress('Damaged texture preserved as ' + preserved.name)
+                if path.exists() or (row['profile'] in one.KINDS and path.with_suffix('.tqz').exists()):
+                    packed_maps[key] = compact_store.save(path, obj, None, pause, convert=True)
+                    return True
+                return False  # Reuse the ordinary missing-channel download and local assembly.
             def open_transfer(request, **kwargs):
                 check_pause(stopped)
                 return opener(request, **kwargs)
@@ -390,7 +461,9 @@ class ChannelStore(DDSStore):
                         obj=dict(sha256=row['object_sha256'],bytes=len(raw))
                         verify_dds(raw,obj,[row['target']])
                         destination=core._plain(self.objects/'dds'/(row['object_sha256']+'.dds'),self.objects)
-                        if row['profile'] in one.KINDS:
+                        if jobs and compact.eligible(obj):
+                            jobs.submit(destination, obj, raw=raw)
+                        elif row['profile'] in one.KINDS:
                             packed = core._plain(destination.with_suffix('.tqz'), self.objects)
                             packed_maps[obj['sha256']] = self._save_material(
                                 packed, obj, raw, one.KINDS[row['profile']]=='gloss', pause)
@@ -398,6 +471,8 @@ class ChannelStore(DDSStore):
                             _write_new(destination,raw)
                         ready.append(row)
                         overall('Building local textures',len(ready),total,len(ready),total)
+                if jobs:
+                    jobs.finish()  # Keep the transport until every new file is read back.
                 path.unlink() # Only our verified transport ZIP; local DDS survive interruption.
             # One transport can run while the next chunk's local outputs are
             # checked. No whole-cache census precedes the first needed ZIP.
@@ -409,15 +484,25 @@ class ChannelStore(DDSStore):
                 for name,chunk in chunks.items():
                     check_pause(pause)
                     required=[]
+                    checked_compact=[]
                     checked_use=False
                     for row in chunk_rows[name]:
                         check_pause(pause)
                         if active is not None and active[0].done():active[0].result()
                         path=core._plain(self.objects/'dds'/(row['object_sha256']+'.dds'),self.objects)
                         kind=one.KINDS.get(row['profile'])
-                        if path.exists() or (kind and core._plain(path.with_suffix('.tqz'), self.objects).exists()):
-                            obj=dict(sha256=row['object_sha256'],bytes=128+row['target']['mip_bytes']+row['target']['tail_bytes'])
-                            if kind:
+                        obj=dict(sha256=row['object_sha256'],bytes=128+row['target']['mip_bytes']+row['target']['tail_bytes'])
+                        has_compact = path.with_suffix('.tqc').exists() and compact.eligible(obj)
+                        if has_compact or path.exists() or (kind and core._plain(path.with_suffix('.tqz'), self.objects).exists()):
+                            if jobs and compact.eligible(obj):
+                                if not checked_use:
+                                    need(not in_use(),'Close EQ2 before compacting textures.')
+                                    checked_use=True
+                                jobs.submit(path, obj, repair=has_compact)
+                            elif has_compact:
+                                pin = compact_store.save(path, obj, known_packed.get(obj['sha256']), pause, convert=False)
+                                packed_maps[obj['sha256']] = pin
+                            elif kind:
                                 if compact_existing and not checked_use:
                                     need(not in_use(),'Close EQ2 before compacting material maps.')
                                     checked_use=True
@@ -428,12 +513,25 @@ class ChannelStore(DDSStore):
                                     packed_maps[obj['sha256']]=pin
                             else:
                                 pin_file(path,obj)
-                            ready.append(row)
+                            if jobs and has_compact:
+                                checked_compact.append(row)
+                            else:
+                                ready.append(row)
                         else:required.append(row)
                         checked+=1
                         if checked % 32 == 0:
                             overall('Checking saved textures',checked,total,checked,total)
                     overall('Checking saved textures',checked,total,checked,total)
+                    if checked_compact:
+                        jobs.finish()
+                        missing = set()
+                        for candidate in checked_compact:
+                            key = candidate['object_sha256']
+                            stamp = jobs.damaged.pop(key, None)
+                            if stamp is not None and not repair_compact(candidate, stamp):
+                                missing.add(key)
+                            # Distinct source recipes can share one target DDS.
+                            (required if key in missing else ready).append(candidate)
                     if not required:continue
                     if active is not None:
                         finish_transfer(active)
@@ -451,6 +549,8 @@ class ChannelStore(DDSStore):
                     progress('Downloading missing custom channels: '+name)
                     active=(workers.submit(transfer,chunk),name,usable,originals)
                 if active is not None:finish_transfer(active)
+                if jobs:
+                    jobs.finish()
             finally:
                 cancelled.set()
                 workers.shutdown(wait=True,cancel_futures=True)
@@ -474,9 +574,7 @@ class ChannelStore(DDSStore):
                        coverage=dict(mapped_groups=coverage['mapped_groups'],selected_groups=len(recipes),pending_groups=coverage['pending_groups'],report=self._metadata(coverage)))
             if native_count:
                 value['coverage']['native_groups']=native_count
-            if packed_maps:
-                value.update(packed_maps=self._metadata(packed_maps), packed_count=len(packed_maps),
-                             stored_bytes=sum(packed_maps.get(o['sha256'],o)['bytes'] for o in objects))
+            self._storage(value, objects, packed_maps, compact_cache)
             self.verify(value,full=False,overall=overall,pause=pause)
             self._commit(pointer,value)
             progress('Textures ready.' if not coverage['pending_groups'] else str(coverage['pending_groups'])+' changed or missing source groups stay original; details saved in the coverage report.')

@@ -1,5 +1,38 @@
 # Building the TextureQuest add-on
 
+## Compact cache in 1.13.40
+
+From this directory, run `build.cmd` with VS x64 Build Tools and the Windows
+SDK installed. The default output is `out`. Set `TQ_NATIVE_OUT` to a separate
+directory for an isolated build. The full build compiles the add-on and CPU
+and DX11 checks, then verifies the embedded resource. `build.cmd addon` builds
+only the DLL. The add-on includes the Zstandard decoder and needs no separate
+Zstandard DLL. Distribute [the BSD license](deps/zstd/LICENSE) with the installer.
+
+The decoder source subset under `deps/zstd` comes from the
+[official Zstandard 1.6.0 release](https://github.com/facebook/zstd/releases/tag/v1.6.0).
+The SHA-256 of `zstd-1.6.0.tar.gz` is
+`2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8`.
+Only the common and decoder code listed in `build.cmd` is compiled. The Windows
+resource compiler embeds `../src/assets/compact-v1.bin` as RCDATA 661.
+`compact_index.hpp` checks its exact length and SHA-256 once per module.
+
+The original lookup stays unchanged. On a cache miss, the worker searches
+the embedded index by the original DDS digest. Eligible rows prefer
+`dds/<original digest>.tqc`. If it is absent, the old DDS and TQZ paths
+still work. An invalid compact file fails closed. The worker validates the
+mode, geometry, bounded frame and decoded SHA-256 before the session cache
+or GPU sees a replacement. Color outputs reproduce the original DDS exactly.
+The regular gloss and normal entries use separate pinned decoded digests.
+Custom armor and signed reflection maps retain the legacy representations.
+
+Run `compact_selfcheck.exe <map> <objects> <unmatched.txt> [expected-compact-reads]`
+for a read-only verification. Pass an empty file if no extra objects are
+expected. Each extra line contains six whitespace-separated numbers giving
+the archive index, target width, target height, mip count, family and pixel
+bytes, in that order. The check disables the session cache so each alias
+counts as a separate read. Run the stream checks below on both cache types.
+
 ## Frame Gen and NVIDIA Reflex in 1.13.37
 
 `addon.cpp` routes ReShade's `finish_present` to `reflex_primary.hpp`. With

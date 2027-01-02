@@ -1,16 +1,26 @@
 # Channel downloads and the local DDS cache
 
-TextureQuest 1.13.32 downloads channel-source.json, the pinned indexes and
+TextureQuest 1.13.40 downloads channel-source.json, the pinned indexes and
 required channels-*.zip chunks from TextureQuest-Textures. Downloads contain
 generated color channels or added material detail and lookup metadata. No original
 alpha planes, original DDS headers/tails, whole DDS or game PAKs are downloaded.
 
 Install graphics hook downloads, reconstructs, builds the map and installs the
 hook automatically. Download / Resume can also prepare the cache separately.
-With pack 1.3.6 about 32.65 GB of downloads become about 51.25 GB of local textures.
+With pack 1.3.6 about 32.65 GB of downloads become about 27.14 GB of local textures.
 The player's existing EQ2 installation supplies protected original channels.
 
-## Local material storage
+## Compact storage in 1.13.40
+
+The launcher keeps pack 1.3.6, the channel URLs and the original lookup. It stores each eligible object in a separate `.tqc` file named for its source DDS digest. The launcher and native reader share a pinned index of 39,429 source identities, layouts and approved decoded hashes. An unrecognized object keeps its existing format.
+
+All 23,874 converted color textures decode exactly. Only added 1K detail in 5,977 normal and 9,578 gloss files changes. The maximum channel shift is two steps out of 255. The original levels, normal controls and packed 4-bit gloss values are preserved. Custom armor and reflection files remain unchanged. These counts reflect the measured installation and may differ with game coverage.
+
+On upgrade, the launcher checks that installed readers sharing this data folder support the new files. It then encodes and reads back each file before retiring its verified older copy. The reader can use a mixture of compact files, ordinary DDS files and older compressed material files. If conversion stops, choose **Resume setup** or **Settings → Repair textures**. Keep the matching add-on installed. Older readers cannot use compact files.
+
+Workers decode one texture at a time, validate its size, layout and digest and use the existing 1 GiB memory cache. No expanded texture is written to disk during play.
+
+## Earlier material storage in 1.13.31–1.13.39
 
 The 15,629 active 1K lighting maps use the new storage format. The full cache is 51,248,413,096 bytes of texture files, excluding filesystem overhead, receipts and temporary downloads. Color textures and the custom Righteousness and Marr maps use ordinary DDS storage. Changed Marr files have individual downloads. All earlier files retain their original URLs.
 

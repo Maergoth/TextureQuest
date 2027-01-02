@@ -842,7 +842,7 @@ class TextureQuestApp:
         self.app_notice, self.pack_notice = update_messages(self.update_check, self.app_version)
 
         source = self.update_check.get('dds_source') or self.dds_source or {}
-        count = source.get('named_texture_count', self.prepared.get('named_textures') if self.prepared else self.release.get('texture_count', 0))
+        count = source.get('named_texture_count') or (self.prepared or {}).get('named_textures') or self.release.get('texture_count') or 0
         size = source.get('compressed_download_bytes', 32_652_489_881)
         if 'full_download_bytes' in source:
             repairs = size + sum(chunk['bytes'] for chunk in source.get('inherited_chunks', []))
@@ -859,18 +859,19 @@ class TextureQuestApp:
         if self.update_check.get("dds_error"):
             self.pack_notice = self.update_check['dds_error']
         pending = (self.prepared or {}).get('coverage', {}).get('pending_groups', 0)
-        total_cache = source.get('reconstructed_local_bytes', 51_248_413_096)
+        total_cache = source.get('reconstructed_local_bytes', 27_143_709_860)
         # The public descriptor describes decoded DDS bytes. This size is the
         # measured cache for this release only. Saved caches report actual bytes.
         if source.get('index',{}).get('sha256') == 'd250eb0a212fe6d4fb0f1ebaa53a40748ac07f9db562dc20215c38b1f77804ec':
             total_cache = 51_187_181_298
         elif source.get('index',{}).get('sha256') == '350b8e031ef84f68ee2f900a48cfc08365b564bd63ae19ab910971a398bc4e81':
-            total_cache = 51_248_413_096
+            total_cache = 27_143_709_860
         cache_label = f"About {human_bytes(total_cache)} local cache"
-        if self.prepared and pending:
+        saved_version = (self.prepared or {}).get('texture_version')
+        if saved_version and pending:
             storage = human_bytes(self.prepared['stored_bytes']) + ' on disk' if self.prepared.get('stored_bytes') else 'Saved texture cache'
             cache_label = f"{storage} · {pending:,} changed source groups stay original"
-        elif self.prepared and self.prepared['texture_version'] == source.get('texture_version'):
+        elif saved_version and saved_version == source.get('texture_version'):
             if source.get('material_chunks') and 'packed_maps' not in self.prepared:
                 cache_label = "After upgrading, choose Settings → Repair textures to compress saved maps."
             elif self.prepared.get('stored_bytes'):
@@ -878,11 +879,14 @@ class TextureQuestApp:
             else:
                 cache_label = "Saved texture cache"
         # Keep the full-download estimate distinct from actual disk space.
-        if self.prepared:
-            self.pack_versions_label.configure(text="Texture pack   " + self.prepared['texture_version'])
+        if saved_version:
+            self.pack_versions_label.configure(text="Texture pack   " + saved_version)
             stored = self.prepared.get('stored_bytes')
             self.pack_description.configure(text=f"{count:,} textures" + (f"  ·  {human_bytes(stored)} on disk" if stored else "  ·  Saved locally"))
-            self.download_label.configure(text=cache_label if pending or cache_label.startswith("After upgrading") else "")
+            if (self.prepared.get("texture_version") == "1.3.6" and not self.prepared.get("compact_cache")
+                    and graphics.get("installed_app_version") == self.app_version and not self.busy):
+                cache_label = "To finish compression, update all add-ons and choose Settings → Repair textures."
+            self.download_label.configure(text=cache_label if pending or cache_label.startswith(("After upgrading", "To finish")) else "")
         else:
             self.pack_versions_label.configure(text="Texture pack   " + str(source.get("texture_version") or texture_version(self.release)))
             self.download_label.configure(text=cache_label if source else "Download size available after checking for updates.")
@@ -1023,6 +1027,8 @@ class TextureQuestApp:
             self.pause_button.configure(text='Finishing…', state='disabled')
         elif self.pause.is_set():
             note = 'Pausing safely. Completed files will be kept.'
+        elif self.busy == 'update' and doc['task'] == 'Compressing saved textures':
+            self.pause_button.configure(text='Pause setup', state='normal')
         self.set_message(note)
 
     def follow_setup(self):
@@ -1836,7 +1842,10 @@ def main(argv=None):
                 'custom_means': 'Effective settings differ from all four presets',
                 'applies_only_on_install_or_apply': True,
                 'contract_sha256': hashlib.sha256(resource('quality-presets.json').read_bytes()).hexdigest()}
+            import texturequest_compact as compact
+            compact_rows = len(compact._index()) // compact.RECORD.size
             receipt = {"version": app.app_version, "texture_version": texture_version(app.release),
+                       "compact_cache": compact_rows,
                        "changelog": changelog_smoke,
                        "banner_animation": True,
                        "video_fps": FPS, "video_frames": FRAME_COUNT,

@@ -4,6 +4,13 @@ This is the canonical history bundled with the installer. Develop entries are
 development builds, not announcements of public binary releases. Controlled
 checks described here do not establish complete in-game appearance or FPS.
 
+## 1.13.40 — Smaller texture cache
+
+- A typical full cache now uses about 27 GB, down from 51 GB. Pack 1.3.6 and its downloads stay the same.
+- Close EQ2 and choose **Update TextureQuest**. After updating the add-on, the launcher compresses existing files locally and checks each one before removing the older copy. You can pause and resume. If you closed the launcher partway through, use **Settings → Repair textures** to finish.
+- Textures keep their resolution. Color textures, reflections and the custom Righteousness and Marr maps keep their exact pixels. Some 1K normal and gloss maps use slightly less precision in the added detail.
+- The add-on reads compact files in the background. EQ2 can keep displaying the original texture while a replacement loads.
+
 ## 1.13.39 — Clean up completed app updates
 
 - Successful app updates now remove their temporary files and previous app copies after the updated launcher confirms startup and the updater exits.

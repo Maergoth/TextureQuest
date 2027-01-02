@@ -31,7 +31,7 @@ Keep EQ2’s original lighting or add new lights, shadows and anti-aliasing.
 
 ## Download and install
 
-**First install** · Windows 64-bit · About **33 GB** to download and **52 GB** on disk, plus temporary space. The [installer ZIP][windows-installer] is about 240 MB. The launcher downloads the texture pack during setup.
+**First install** · Windows 64-bit · About **33 GB** to download and **27 GB** on disk, plus temporary space. The [installer ZIP][windows-installer] is about 240 MB. The launcher downloads the texture pack during setup.
 
 1. **Patch EQ2**, then close the game and its launcher. If you used an older pack that replaced PAKs, run **Advanced Tools → Validate Game Assets** in the official launcher first.
 2. **Extract the ZIP** to a permanent folder outside your game folder. Open **TextureQuest.exe**.
@@ -41,7 +41,7 @@ Keep EQ2’s original lighting or add new lights, shadows and anti-aliasing.
 
 After setup, you can launch EQ2 normally and leave TextureQuest closed. Keep the launcher folder and its **data** folder in place. TextureQuest loads replacements through a ReShade add-on and leaves your game’s PAKs intact.
 
-> **Already installed?** Close EQ2 and choose **Update TextureQuest** in your existing launcher. Keep your **data** folder to reuse saved textures.
+> **Already installed?** Close EQ2 and choose **Update TextureQuest**. Keep your **data** folder. The first update to 1.13.40 compresses saved textures on your PC. This can take a while. You can pause and resume without downloading the pack again.
 
 ## In-game controls
 
